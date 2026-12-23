@@ -558,12 +558,13 @@ section('обновление с версии 1', async (T, browser, ok) => {
 // Облако: два устройства одного ученика. Сервер — упрощённый (tests/fake-sync.js); настоящий — SYNC=адрес CODES=код1,код2,…
 section('облако', async (T, browser, ok) => {
   const [CODE, CODE2, WRONG] = CODES, sync = SYNC ? null : fakeSync([CODE, CODE2]);
-  let net = true;
+  let net = true, hang = false;
   const sent = [];
   const device = async (w, h, opt) => {
     const ctx = await browser.newContext(Object.assign({ viewport: { width: w, height: h }, serviceWorkers: 'block' }, opt));
     await ctx.route(SYNC_URL, async (route) => {
       if (!net) { await route.abort(); return; }
+      if (hang) { hang = false; return; } // запрос завис: ответа не будет
       const text = route.request().postData(); sent.push(text);
       let r;
       if (SYNC) { const x = await fetch(SYNC, { method: 'POST', body: text, headers: { Origin: 'https://example.test', 'Content-Type': 'text/plain' } }); r = { status: x.status, json: await x.json() }; } else r = sync.handle(text);
@@ -602,8 +603,9 @@ section('облако', async (T, browser, ok) => {
   await connect(a, WRONG); ok(/Такого личного кода нет/.test(await err(a)), 'неизвестный код — понятная ошибка');
   ok(await a.inputValue('#inCloud') === WRONG, 'введённое на месте'); await shot(a, 'ошибка');
   net = false; await connect(a, CODE); ok(/Нет связи/.test(await err(a)) && await a.evaluate(() => !window.__app.me().cloud), 'нет связи — код не сохранён'); net = true;
+  hang = true;
   await connect(a, ' ' + CODE.toLowerCase().replace(/(.{4})/, '$1-') + ' ');
-  ok(await a.evaluate((c) => window.__app.me().cloud && window.__app.me().cloud.code === c, CODE) && await n(a) === 3, 'код принят, прогресс на месте');
+  ok(await a.evaluate((c) => window.__app.me().cloud && window.__app.me().cloud.code === c, CODE) && await n(a) === 3, 'код принят со второй попытки (первый запрос завис), прогресс на месте');
   await shot(a, 'подключено');
   await a.click('[data-act="cloudshow"]'); await shot(a, 'код');
   ok((await a.textContent('#myCode')).replace('-', '') === CODE, 'код можно посмотреть');

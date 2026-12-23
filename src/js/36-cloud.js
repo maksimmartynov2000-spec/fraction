@@ -149,8 +149,13 @@ function cloudApply(p, c, sent, res) {
 }
 // → { ok, own, rest } или { ok: 0, error }: ошибка сервера или 'net' — нет связи
 async function cloudPost(text, leaving) {
+  const res = await cloudOnce(text, leaving, 10000);
+  // запрос иногда зависает в пути — пробуем ещё раз, дольше; повтор безопасен: сервер ничего не удваивает
+  return res.error === 'net' && !leaving && navigator.onLine !== false ? cloudOnce(text, false, 20000) : res;
+}
+async function cloudOnce(text, leaving, ms) {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-  const tm = setTimeout(() => ctl && ctl.abort(), 20000);
+  const tm = setTimeout(() => ctl && ctl.abort(), ms);
   try {
     const r = await fetch(CLOUD_URL, { method: 'POST', body: text, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit', referrerPolicy: 'origin', cache: 'no-store', keepalive: !!leaving, signal: ctl ? ctl.signal : undefined });
     const j = await r.json();

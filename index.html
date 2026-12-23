@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="app-build" content="2026-12-23·75450778">
+<meta name="app-build" content="2026-12-23·5856fa2b">
 <meta name="app-version" content="3">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -1279,8 +1279,13 @@ function cloudApply(p, c, sent, res) {
 }
 // → { ok, own, rest } или { ok: 0, error }: ошибка сервера или 'net' — нет связи
 async function cloudPost(text, leaving) {
+  const res = await cloudOnce(text, leaving, 10000);
+  // запрос иногда зависает в пути — пробуем ещё раз, дольше; повтор безопасен: сервер ничего не удваивает
+  return res.error === 'net' && !leaving && navigator.onLine !== false ? cloudOnce(text, false, 20000) : res;
+}
+async function cloudOnce(text, leaving, ms) {
   const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-  const tm = setTimeout(() => ctl && ctl.abort(), 20000);
+  const tm = setTimeout(() => ctl && ctl.abort(), ms);
   try {
     const r = await fetch(CLOUD_URL, { method: 'POST', body: text, headers: { 'Content-Type': 'text/plain' }, credentials: 'omit', referrerPolicy: 'origin', cache: 'no-store', keepalive: !!leaving, signal: ctl ? ctl.signal : undefined });
     const j = await r.json();
