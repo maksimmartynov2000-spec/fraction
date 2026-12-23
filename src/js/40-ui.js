@@ -4,7 +4,7 @@
 // Кнопка «Ученик» в шапке — имя, отправить и вставить код, ученики, тема, копии.
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const UI = { tab: 'prog', view: null, topic: null, task: null, answered: null, shownAt: 0, recent: [], sheet: null, mixRes: null, sample: {} };
+const UI = { tab: 'prog', view: null, topic: null, task: null, answered: null, shownAt: 0, recent: [], sheet: null, mixRes: null, sharing: false, sample: {} };
 
 let toastTm = 0;
 function toast(text, ms) {
@@ -288,7 +288,7 @@ function sheetHtml() {
     const bak = store.get('bak', []);
     h += '<div class="card"><h3>Копии на устройстве</h3><p>Приложение раз в день и перед загрузкой кода сохраняет копию всех учеников.</p>'
       + (bak.length ? '<div class="plist" style="margin-top:10px">' + bak.slice().reverse().map((b, i) => '<button type="button" class="btn wide" data-act="restore" data-i="' + (bak.length - 1 - i) + '"><span>' + new Date(b.at).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) + '</span><span class="small">' + esc(b.why) + '</span></button>').join('') + '</div>' : '<p>Копий пока нет.</p>') + '</div>';
-    h += '<p class="small" style="text-align:center">Версия ' + esc(BUILD || '—') + ' · <button type="button" class="btn ghost" data-act="upd" style="min-height:44px;font-size:14px">проверить обновление</button></p>';
+    h += '<p class="small" style="text-align:center">Версия ' + esc(VERSION) + ' · <button type="button" class="btn ghost" data-act="upd" style="min-height:44px;font-size:14px">проверить обновление</button></p>';
     return h;
   }
   if (s.kind === 'paste') {
@@ -338,7 +338,8 @@ function reportText(p) {
 async function shareProgress() {
   const text = reportText(me());
   if (navigator.share) {
-    try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+    UI.sharing = true; // пока открыто «Поделиться», обновление не включаем
+    try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; } finally { UI.sharing = false; }
   }
   openSheet('copy', { text });
 }
@@ -414,7 +415,7 @@ function onClick(e) {
       backup('перед возвратом копии');
       store.set('db', bak.db); loadDb(); closeSheet(); go({ view: null, tab: 'prog' }); toast('Копия возвращена'); return;
     }
-    case 'upd': updCheck(true).then((f) => { if (!f) toast(UPD_ON ? 'Это последняя версия' : 'Проверка работает только на сайте'); }); return;
+    case 'upd': updManual(); return;
   }
 }
 function onKey(e) {
