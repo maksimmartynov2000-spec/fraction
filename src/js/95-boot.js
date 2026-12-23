@@ -212,6 +212,7 @@ function boot() {
   const p = me();
   if (p && p.run) UI.tab = 'mix';
   show();
+  cloudStart(); // раньше updStart: при сворачивании сначала отправить прогресс, потом обновляться
   updStart();
   if (saveFail) afterSplash(() => toast('Не получается сохранять прогресс: возможно, включён частный режим браузера', 6000));
 }
