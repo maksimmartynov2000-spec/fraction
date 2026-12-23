@@ -8,6 +8,7 @@
 //         -v — показать и то, что прошло
 const { chromium } = require('playwright');
 const { execFileSync } = require('child_process');
+const { fakeSync } = require('../tests/fake-sync');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -17,7 +18,7 @@ const WORK = path.join(ROOT, '.work', 'check');
 const ARGS = process.argv.slice(2);
 const QUICK = ARGS.includes('quick'), VERBOSE = ARGS.includes('-v');
 const ONLY = ARGS.filter((a) => a !== 'quick' && a !== '-v');
-const PARALLEL = 10; // разделов одновременно: почти всё время уходит на ожидание заставки
+const PARALLEL = 11; // разделов одновременно: почти всё время уходит на ожидание заставки
 fs.rmSync(WORK, { recursive: true, force: true });
 fs.mkdirSync(WORK, { recursive: true });
 
@@ -62,6 +63,8 @@ const DEVICES = [
   ['iphone15', 393, 852], ['ipadpro11', 834, 1194], ['ipadpro11-land', 1194, 834],
   ['iphone-se', 375, 667], ['small', 360, 640], ['iphone15-land', 852, 393], ['ipadmini', 744, 1133], ['desktop', 1440, 900],
 ];
+const SYNC = process.env.SYNC, CODES = (process.env.CODES || 'ABCD2345,EFGH6789,WXYZ2345').split(','); // коды вымышленные
+const SYNC_URL = (PAGE.match(/const CLOUD_URL = '([^']+)'/) || [])[1];
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 async function splashOk(ok, page, L, w, h) {
@@ -552,6 +555,134 @@ section('обновление с версии 1', async (T, browser, ok) => {
   await ctx.close();
 });
 
+// Облако: два устройства одного ученика. Сервер — упрощённый (tests/fake-sync.js); настоящий — SYNC=адрес CODES=код1,код2,…
+section('облако', async (T, browser, ok) => {
+  const [CODE, CODE2, WRONG] = CODES, sync = SYNC ? null : fakeSync([CODE, CODE2]);
+  let net = true;
+  const sent = [];
+  const device = async (w, h, opt) => {
+    const ctx = await browser.newContext(Object.assign({ viewport: { width: w, height: h }, serviceWorkers: 'block' }, opt));
+    await ctx.route(SYNC_URL, async (route) => {
+      if (!net) { await route.abort(); return; }
+      const text = route.request().postData(); sent.push(text);
+      let r;
+      if (SYNC) { const x = await fetch(SYNC, { method: 'POST', body: text, headers: { Origin: 'https://example.test', 'Content-Type': 'text/plain' } }); r = { status: x.status, json: await x.json() }; } else r = sync.handle(text);
+      await route.fulfill({ status: r.status, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: JSON.stringify(r.json) }).catch(() => {}); // страница могла закрыться
+    });
+    const page = await ctx.newPage();
+    page.errs = []; page.on('pageerror', (e) => page.errs.push(String(e)));
+    page.on('dialog', (d) => d.accept());
+    await page.goto(T.origin + '/'); await noSplash(page);
+    return page;
+  };
+  const start = async (page, name) => { await page.fill('#inName', name); await page.click('[data-act="start"]'); };
+  const solve = async (page, topic, k) => {
+    await page.click(`.trow[data-topic="${topic}"]`);
+    for (let i = 0; i < k; i++) { const j = await page.evaluate(() => window.__app.ui.task.opts.findIndex((x) => x.ok)); await page.click(`.opt[data-opt="${j}"]`); if (i < k - 1) await page.click('#bNext'); }
+    await page.click('#abBack');
+  };
+  const n = (page) => page.evaluate(() => { const p = window.__app.me(); return Object.values(p.topics).reduce((a, r) => a + r.n, 0); });
+  const connect = async (page, code) => {
+    if (!await page.isVisible('#sheet')) await page.click('#tMe');
+    if (!await page.isVisible('#inCloud')) await page.click('[data-act="cloudin"]');
+    await page.fill('#inCloud', code); await page.press('#inCloud', 'Enter');
+    await page.waitForFunction(() => !window.__app.ui.linking, null, { timeout: 25000 });
+  };
+  const err = (page) => page.textContent('#cloud .fb.no').catch(() => '');
+  const close = (page) => page.click('[data-act="close"]');
+  const saved = (page) => page.waitForFunction(() => { const c = window.__app.me().cloud; return c && !c.dirty && !c.err; }, null, { timeout: 15000 }).then(() => true, () => false);
+
+  const [a, b] = await Promise.all([device(393, 852, { hasTouch: true }), device(834, 1194, { colorScheme: 'dark' })]);
+  const shot = async (page, name) => { await page.evaluate(() => { const c = document.getElementById('cloud'); if (c) c.scrollIntoView({ block: 'center' }); }); await layoutOk(ok, page, 'облако ' + name, page.viewportSize().width); await page.screenshot({ path: path.join(WORK, `cloud-${name}.png`) }); };
+  await start(a, 'Аня'); await solve(a, 1, 3);
+  ok(sent.length === 0, 'без личного кода на сервер ничего не уходит');
+  await a.click('#tMe'); await shot(a, 'нет');
+  await connect(a, 'ABC'); ok(/8 букв и цифр/.test(await err(a)), 'короткий код — понятная ошибка');
+  ok(await a.evaluate(() => window.__app.busy()), 'открыто поле кода — обновление ждёт');
+  await connect(a, WRONG); ok(/Такого личного кода нет/.test(await err(a)), 'неизвестный код — понятная ошибка');
+  ok(await a.inputValue('#inCloud') === WRONG, 'введённое на месте'); await shot(a, 'ошибка');
+  net = false; await connect(a, CODE); ok(/Нет связи/.test(await err(a)) && await a.evaluate(() => !window.__app.me().cloud), 'нет связи — код не сохранён'); net = true;
+  await connect(a, ' ' + CODE.toLowerCase().replace(/(.{4})/, '$1-') + ' ');
+  ok(await a.evaluate((c) => window.__app.me().cloud && window.__app.me().cloud.code === c, CODE) && await n(a) === 3, 'код принят, прогресс на месте');
+  await shot(a, 'подключено');
+  await a.click('[data-act="cloudshow"]'); await shot(a, 'код');
+  ok((await a.textContent('#myCode')).replace('-', '') === CODE, 'код можно посмотреть');
+  await close(a);
+
+  await start(b, 'Аня'); await solve(b, 2, 2); await connect(b, CODE); await shot(b, 'ipad'); await close(b);
+  ok(await b.evaluate(() => window.__app.me().topics[1].n === 3), 'на втором устройстве виден прогресс с первого');
+  await solve(b, 1, 4);
+  ok(await b.evaluate(() => !!window.__app.me().topics[1].m), 'серия продолжилась: 3 + 4 = тема освоена');
+  await setVis(b, 'hidden'); ok(await saved(b), 'свернули — прогресс отправлен'); await setVis(b, 'visible');
+  await setVis(a, 'hidden'); await setVis(a, 'visible');
+  await a.waitForFunction(() => /освоено/.test(document.querySelector('.trow[data-topic="1"]').textContent), null, { timeout: 8000 }).catch(() => {});
+  ok(/освоено7 из 7/.test(await a.textContent('.trow[data-topic="1"] .pr')), 'вернулись на первое — экран показывает освоенную тему');
+  // без связи
+  net = false;
+  await solve(a, 3, 2); const was = await n(a);
+  await a.click('#tMe'); await a.click('[data-act="cloudnow"]');
+  await a.waitForFunction(() => !!window.__app.me().cloud.err);
+  ok(await n(a) === was && /отправится сам/.test(await a.textContent('#cloud .warn')), 'без связи прогресс на устройстве, об этом сказано'); await shot(a, 'без-связи');
+  await a.reload(); await noSplash(a); ok(await n(a) === was, 'перезагрузка без связи — прогресс на месте');
+  net = true; await a.evaluate(() => window.dispatchEvent(new Event('online')));
+  ok(await saved(a), 'связь появилась — отправилось само');
+  await b.click('#tMe'); await b.click('[data-act="cloudnow"]'); await saved(b);
+  await b.waitForFunction((k) => Object.values(window.__app.me().topics).reduce((s, r) => s + r.n, 0) === k, was, { timeout: 8000 }).catch(() => {});
+  ok(await n(b) === was, `итог на устройствах один: ${was} (${await n(b)})`); await close(b);
+  // задание под пальцами не меняется, когда приходит ответ
+  await a.click('.trow[data-topic="4"]');
+  const q = await a.evaluate(() => document.getElementById('app').innerHTML);
+  await a.evaluate(() => window.dispatchEvent(new Event('online'))); await a.waitForTimeout(700);
+  ok(await a.evaluate(() => document.getElementById('app').innerHTML) === q, 'ответ сервера не трогает открытое задание'); await a.click('#abBack');
+  // FRC1 как раньше
+  await a.evaluate(() => { navigator.share = undefined; }); await a.click('[data-act="share"]');
+  const text = await a.inputValue('#outCode'); await close(a);
+  ok(/FRC1\./.test(text) && !text.includes(CODE), 'отчёт с кодом FRC1 на месте, личного кода в нём нет');
+  await b.click('#tMe'); await b.click('[data-act="paste"]'); await b.fill('#inCode', text); await b.click('[data-act="readcode"]'); await b.click('[data-act="merge"]');
+  ok(await saved(b) && await n(b) === was, 'вставили код FRC1 в подключённый профиль — не удвоилось');
+  // второй ученик на том же устройстве
+  await a.click('#tMe'); await a.click('[data-act="add"]'); await a.fill('#inNew', 'Ваня'); await a.click('[data-act="addok"]');
+  await connect(a, CODE); ok(/уже у ученика «Аня»/.test(await err(a)), 'тот же код второму ученику нельзя');
+  await connect(a, CODE2); ok(await n(a) === 0 && await a.evaluate(() => !!window.__app.me().cloud), 'у второго свой код и свой прогресс'); await close(a);
+  await solve(a, 5, 1); await a.evaluate(() => window.dispatchEvent(new Event('pagehide'))); await saved(a);
+  // копия: вернули — новые ответы считаются
+  await a.click('#tMe'); await a.click('#sheet [data-act="switch"]:not(:has(.pill))');
+  await a.click('#tMe'); await a.click('#sheet [data-act="restore"]');
+  await a.waitForTimeout(500); ok(await saved(a), 'копию вернули — профиль подключён');
+  if (await a.evaluate(() => window.__app.me().name) !== 'Аня') { await a.click('#tMe'); await a.click('#sheet [data-act="switch"]:not(:has(.pill))'); await saved(a); }
+  ok(await n(a) === was, `после возврата копии прогресс из облака вернулся (${await n(a)})`);
+  await solve(a, 6, 2); await setVis(a, 'hidden'); await saved(a); await setVis(a, 'visible');
+  await setVis(b, 'hidden'); await setVis(b, 'visible'); await b.waitForTimeout(700);
+  ok(await n(a) === was + 2 && await n(b) === was + 2, `новые ответы после копии дошли (${await n(a)}, ${await n(b)})`);
+  // отключение
+  await a.click('#tMe'); await a.click('[data-act="cloudoff"]');
+  ok(await a.evaluate(() => !window.__app.me().cloud) && await n(a) === was + 2, 'отключили — прогресс остался'); await close(a);
+  const k = sent.length; await solve(a, 7, 1); await setVis(a, 'hidden'); await a.waitForTimeout(300); await setVis(a, 'visible');
+  ok(!sent.slice(k).some((t) => t.includes(CODE)), 'после отключения ничего не уходит');
+  await connect(a, CODE); ok(await n(a) === was + 3, `подключили снова — не удвоилось (${await n(a)})`);
+  ok(!sent.some((t) => /Аня|Ваня/.test(t)), 'имена на сервер не уходят');
+  ok(a.errs.concat(b.errs).length === 0, 'без ошибок JS ' + a.errs.concat(b.errs).join('; '));
+  await a.context().close(); await b.context().close();
+});
+
+for (const [w, h] of [[360, 640], [852, 393]]) {
+  section(`облако: вид ${w}×${h}`, async (T, browser, ok) => {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block' });
+    const S = JSON.parse(fs.readFileSync(path.join(__dirname, 'saves.json'), 'utf8')).pop()['данные'].db;
+    await ctx.addInitScript((d) => localStorage.setItem('frc:db', JSON.stringify(d)), S);
+    const page = await ctx.newPage();
+    await page.goto(T.origin + '/'); await noSplash(page);
+    await page.click('#tMe'); await page.waitForTimeout(300);
+    for (const s of ['cloudshow', 'cloudin']) {
+      await page.click(`[data-act="${s}"]`); await page.waitForTimeout(100);
+      await layoutOk(ok, page, `облако ${w}×${h} ${s}`, w);
+      await page.evaluate(() => document.getElementById('cloud').scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: path.join(WORK, `cloud-${w}-${s}.png`) });
+    }
+    await ctx.close();
+  });
+}
+
 section('заставка: сцены', async (T, browser, ok) => {
   const url = T.origin + '/';
   const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 393, height: 852 } });
@@ -638,10 +769,13 @@ section('заставка: уменьшение движения', async (T, bro
 
 (async () => {
   const browser = await chromium.launch();
+  // к настоящему серверу проверки не обращаются: по умолчанию «нет связи»
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (o) => { const c = await newContext(o); await c.route(SYNC_URL, (r) => r.abort()); return c; };
   const list = SECTIONS.filter((s) => !ONLY.length || ONLY.some((x) => s.name.includes(x)));
   if (!list.length) { console.log('Нет таких разделов. Есть: ' + SECTIONS.map((s) => s.name).join(', ')); process.exit(2); }
   // самые долгие — первыми
-  list.sort((a, b) => /^обновление/.test(b.name) - /^обновление/.test(a.name));
+  list.sort((a, b) => /^(обновление|облако$)/.test(b.name) - /^(обновление|облако$)/.test(a.name));
   let fails = 0, passed = 0, i = 0;
   const run = async () => {
     while (i < list.length) {
