@@ -589,6 +589,10 @@ section('облако', async (T, browser, ok) => {
     await page.fill('#inCloud', code); await page.press('#inCloud', 'Enter');
     await page.waitForFunction(() => !window.__app.ui.linking, null, { timeout: 25000 });
   };
+  // заголовки карточек окна «Ученик» по порядку; где кнопки «Отправить прогресс» и «Вставить код»
+  const cards = (page) => page.evaluate(() => [...document.querySelectorAll('#sheet .card h3')].map((x) => x.firstChild.textContent.trim() + (x.parentNode.querySelector('[data-act="share"]') && x.parentNode.querySelector('[data-act="paste"]') ? '*' : '')).join(', '));
+  const OFF = 'Прогресс*, Облако, Ученики на этом устройстве, Тема оформления, Копии на устройстве';
+  const ON = 'Облако, Ученики на этом устройстве, Тема оформления, Копии на устройстве, Запасной код*';
   const err = (page) => page.textContent('#cloud .fb.no').catch(() => '');
   const close = (page) => page.click('[data-act="close"]');
   const saved = (page) => page.waitForFunction(() => { const c = window.__app.me().cloud; return c && !c.dirty && !c.err; }, null, { timeout: 15000 }).then(() => true, () => false);
@@ -597,7 +601,7 @@ section('облако', async (T, browser, ok) => {
   const shot = async (page, name) => { await page.evaluate(() => { const c = document.getElementById('cloud'); if (c) c.scrollIntoView({ block: 'center' }); }); await layoutOk(ok, page, 'облако ' + name, page.viewportSize().width); await page.screenshot({ path: path.join(WORK, `cloud-${name}.png`) }); };
   await start(a, 'Аня'); await solve(a, 1, 3);
   ok(sent.length === 0, 'без личного кода на сервер ничего не уходит');
-  await a.click('#tMe'); await shot(a, 'нет');
+  await a.click('#tMe'); ok(await cards(a) === OFF, 'без облака: отправить и вставить код — на прежнем месте'); await shot(a, 'нет');
   await connect(a, 'ABC'); ok(/8 букв и цифр/.test(await err(a)), 'короткий код — понятная ошибка');
   ok(await a.evaluate(() => window.__app.busy()), 'открыто поле кода — обновление ждёт');
   await connect(a, WRONG); ok(/Такого личного кода нет/.test(await err(a)), 'неизвестный код — понятная ошибка');
@@ -606,7 +610,9 @@ section('облако', async (T, browser, ok) => {
   hang = true;
   await connect(a, ' ' + CODE.toLowerCase().replace(/(.{4})/, '$1-') + ' ');
   ok(await a.evaluate((c) => window.__app.me().cloud && window.__app.me().cloud.code === c, CODE) && await n(a) === 3, 'код принят со второй попытки (первый запрос завис), прогресс на месте');
+  ok(await cards(a) === ON, 'с облаком: отправить и вставить код — внизу, «Запасной код»');
   await shot(a, 'подключено');
+  await a.evaluate(() => { document.getElementById('codes').scrollIntoView({ block: 'end' }); }); await a.waitForTimeout(4000); await a.screenshot({ path: path.join(WORK, 'cloud-запасной.png') });
   await a.click('[data-act="cloudshow"]'); await shot(a, 'код');
   ok((await a.textContent('#myCode')).replace('-', '') === CODE, 'код можно посмотреть');
   await close(a);
@@ -658,7 +664,7 @@ section('облако', async (T, browser, ok) => {
   ok(await n(a) === was + 2 && await n(b) === was + 2, `новые ответы после копии дошли (${await n(a)}, ${await n(b)})`);
   // отключение
   await a.click('#tMe'); await a.click('[data-act="cloudoff"]');
-  ok(await a.evaluate(() => !window.__app.me().cloud) && await n(a) === was + 2, 'отключили — прогресс остался'); await close(a);
+  ok(await a.evaluate(() => !window.__app.me().cloud) && await n(a) === was + 2, 'отключили — прогресс остался'); ok(await cards(a) === OFF, 'отключили — кнопки вернулись наверх'); await close(a);
   const k = sent.length; await solve(a, 7, 1); await setVis(a, 'hidden'); await a.waitForTimeout(300); await setVis(a, 'visible');
   ok(!sent.slice(k).some((t) => t.includes(CODE)), 'после отключения ничего не уходит');
   await connect(a, CODE); ok(await n(a) === was + 3, `подключили снова — не удвоилось (${await n(a)})`);

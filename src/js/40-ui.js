@@ -278,8 +278,10 @@ function sheetHtml() {
     const theme = store.get('theme', 'auto');
     let h = sheetHead(esc(p.name));
     h += '<div class="card"><div class="stats"><div class="stat"><b>' + t.n + '</b><span>всего заданий</span></div><div class="stat"><b>' + (t.n ? pct(t.ok, t.n) + '%' : '—') + '</b><span>верно</span></div><div class="stat"><b>' + t.m + '</b><span>из ' + TOPICS.length + ' тем освоено</span></div></div></div>';
-    h += '<div class="card"><h3>Прогресс</h3><p>' + (p.cloud ? 'Прогресс хранится на этом устройстве и в облаке. Отчёт и код для репетитора работают как раньше.' : 'Прогресс хранится только на этом устройстве. Отправляйте его репетитору — код можно вставить на другом устройстве и продолжить.') + '</p>'
+    // отправить и вставить код: у подключённых к облаку это запасной способ — он внизу окна
+    const codeCard = '<div class="card" id="codes"><h3>' + (p.cloud ? 'Запасной код' : 'Прогресс') + '</h3><p>' + (p.cloud ? 'Прогресс хранится на этом устройстве и в облаке. Отчёт и код для репетитора работают как раньше.' : 'Прогресс хранится только на этом устройстве. Отправляйте его репетитору — код можно вставить на другом устройстве и продолжить.') + '</p>'
       + '<div class="next" style="margin-top:12px"><button type="button" class="btn primary wide" data-act="share">Отправить прогресс</button><button type="button" class="btn wide" data-act="paste">Вставить код</button></div></div>';
+    if (!p.cloud) h += codeCard;
     h += cloudCard(p, s.data);
     const list = profileList();
     h += '<div class="card"><h3>Ученики на этом устройстве</h3><div class="plist" style="margin-top:10px">' + list.map((x) => '<button type="button" class="btn wide" data-act="switch" data-id="' + x.id + '"><span>' + esc(x.name) + '</span>' + (x.id === p.id ? '<span class="pill g">сейчас</span>' : '<span class="small">' + totals(x).n + ' заданий</span>') + '</button>').join('') + '</div>'
@@ -290,6 +292,7 @@ function sheetHtml() {
     const bak = store.get('bak', []);
     h += '<div class="card"><h3>Копии на устройстве</h3><p>Приложение раз в день и перед загрузкой кода сохраняет копию всех учеников.</p>'
       + (bak.length ? '<div class="plist" style="margin-top:10px">' + bak.slice().reverse().map((b, i) => '<button type="button" class="btn wide" data-act="restore" data-i="' + (bak.length - 1 - i) + '"><span>' + new Date(b.at).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) + '</span><span class="small">' + esc(b.why) + '</span></button>').join('') + '</div>' : '<p>Копий пока нет.</p>') + '</div>';
+    if (p.cloud) h += codeCard;
     h += '<p class="small" style="text-align:center">Версия ' + esc(VERSION) + ' · <button type="button" class="btn ghost" data-act="upd" style="min-height:44px;font-size:14px">проверить обновление</button></p>';
     return h;
   }
