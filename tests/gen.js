@@ -6,7 +6,8 @@
 //   остальные варианты — другие числа; исключение — один несокращённый верный ответ (типичная потеря балла);
 //   тот же ответ неправильной дробью среди вариантов не появляется; записи не повторяются;
 //   формулировки как на экзамене; знаменатели в условии до 20 (в сокращении и новом знаменателе — до 60),
-//   целая часть смешанного числа до 10, знаменатель ответа до 60.
+//   целая часть смешанного числа до 10, знаменатель ответа до 60;
+//   «Порядок действий»: неверные варианты — результаты ошибок ученика, ошибки пересчитываются здесь заново (slips).
 // Запуск: node tests/gen.js [число заданий на тему, по умолчанию 3000]   --show — показать примеры
 const { load } = require('./load');
 const G = load();
@@ -98,6 +99,53 @@ function checkText(t, where) {
 }
 const QTEXT = { 1: 'Write as a mixed number', 2: 'Write as an improper fraction', 3: 'Write in its simplest form', 4: 'Find the missing number' };
 
+// ---------- «Порядок действий»: ошибки ученика, посчитанные заново по записи условия ----------
+function slips(text) {
+  const ts = tokens(text), out = [];
+  const put = (why, f) => { try { const v = f(); if (v && v[0] > 0) out.push({ why, v: v.join('/') }); } catch (e) { /* такой ошибки здесь не сделать */ } };
+  const DO = { '+': add, '−': sub, '×': mul, '÷': div };
+  const nums = ts.filter((t) => t.num).map(valOf), ops = ts.filter((t) => t.op && !'()'.includes(t.op)).map((t) => t.op), par = ts[0].op === '(';
+  const [p, q, r] = nums;
+  const [a, b, o1, o2] = par ? [p, q, ops[0], ops[1]] : [q, r, ops[1], ops[0]]; // o1 — первое по порядку действие, o2 — второе
+  const end = (v) => (par ? DO[o2](v, r) : DO[o2](p, v));
+  const one = (op, x, y) => { // ошибки в одном действии
+    const res = [], w = (why, f) => { try { const v = f(); if (v && v[0] > 0) res.push([why, v]); } catch (e) { /* нет */ } };
+    const L = (x[1] * y[1]) / gcd(x[1], y[1]);
+    if (op === '×') { w('перевернули вторую дробь при умножении', () => div(x, y)); w('знаменатели сложили вместо умножения', () => fr(x[0] * y[0], x[1] + y[1])); w('при умножении привели к общему знаменателю и оставили его', () => fr((x[0] * L / x[1]) * (y[0] * L / y[1]), L)); }
+    else if (op === '÷') { w('не перевернули дробь при делении', () => mul(x, y)); w('перевернули не ту дробь', () => div(y, x)); w('перевернули обе дроби', () => fr(x[1] * y[1], x[0] * y[0])); }
+    else {
+      const s = op === '+' ? 1 : -1, n = x[0] + s * y[0], d = x[1] + s * y[1];
+      const name = op === '+' ? 'сложили' : 'вычли';
+      if (d > 0) w(name + ' и числители, и знаменатели', () => fr(n, d));
+      w('общий знаменатель нашли, числители не домножили', () => fr(n, L));
+      w('перепутали + и −', () => (op === '+' ? sub(x, y) : add(x, y)));
+    }
+    return res;
+  };
+  put('не тот порядок действий', () => (par ? DO[ops[0]](p, DO[ops[1]](q, r)) : DO[ops[1]](DO[ops[0]](p, q), r)));
+  for (const [why, v] of one(o1, a, b)) put(why, () => end(v));
+  const mid = DO[o1](a, b);
+  for (const [why, v] of par ? one(o2, mid, r) : one(o2, p, mid)) put(why, () => v);
+  if (par) put((o2 === '×' ? 'умножили' : 'разделили') + ' только первое число в скобках', () => DO[o1](DO[o2](p, r), q));
+  put('остановились после первого действия', () => mid);
+  return out;
+}
+const order = { n: 0, by: [0, 0, 0, 0, 0, 0], shown: [], pos: [0, 0, 0, 0, 0, 0] };
+function verifyOrder(task, texts, right, show) {
+  const vals = texts.map((t) => { const w = optW(t); return fr(w.w * w.d + w.n, w.d).join('/'); });
+  const all = slips(G.plain(task.x)), R = right.join('/');
+  if (vals.filter((v) => v === R).length !== 1) return bad('тема 15: верный ответ не один (в том числе несокращённый): ' + show());
+  if (new Set(vals).size !== 6) return bad('тема 15: варианты равны: ' + show());
+  // её нет, только если её ответ — громоздкая дробь (знаменатель больше 60) или он случайно верный
+  if (all[0].why === 'не тот порядок действий' && +all[0].v.split('/')[1] <= 60 && !vals.includes(all[0].v)) return bad('тема 15: нет ошибки в порядке действий: ' + show());
+  // соседние числа — только если подходящих ошибок меньше пяти (знаменатель до 60 — без громоздких чисел)
+  const fit = new Set(all.map((x) => x.v).filter((v) => v !== R && +v.split('/')[1] <= 60));
+  const typical = vals.filter((v) => fit.has(v)).length;
+  if (typical !== Math.min(5, fit.size)) return bad(`тема 15: типичных ошибок ${typical}, а можно ${Math.min(5, fit.size)}: ` + show());
+  order.n++; order.by[typical]++; order.pos[task.opts.findIndex((x) => x.ok)]++;
+  if (order.shown.length < 40) order.shown.push(G.plain(task.x) + '\n' + texts.map((t, k) => '     ' + t + ' — ' + (vals[k] === R ? 'ВЕРНО' : (all.find((x) => x.v === vals[k]) || { why: 'соседнее число' }).why)).join('\n'));
+}
+
 function verify(task, label, id) {
   const o = task.opts;
   if (!o || o.length !== 6) return bad(label + ': вариантов ' + (o && o.length));
@@ -157,6 +205,7 @@ function verify(task, label, id) {
       }
     }
     if (uns > 1) return bad(label + ': несокращённых верных ответов ' + uns + ': ' + show());
+    if (id === 15) verifyOrder(task, texts, right, show);
     const vals = ws.map((w) => fr(w.w * w.d + w.n, w.d).join('/'));
     if (new Set(vals).size < 6 - uns) return bad(label + ': два неверных варианта равны: ' + show());
   } catch (e) { return bad(label + ': ' + e.message + ' | ' + show()); }
@@ -193,6 +242,10 @@ if (G.plain(G.render({ k: 'b', op: '+', a: { k: 'q', x: { w: 2, n: 3, d: 4 } }, 
 const ids = G.TOPICS.map((t) => t.id);
 if (new Set(ids).size !== ids.length) bad('номера тем повторяются');
 for (const t of G.TOPICS) if (!G.LV_IDS.includes(t.lv)) bad(`тема ${t.id}: уровень`);
-if (process.argv.includes('--show')) console.log(examples.join('\n'));
+if (process.argv.includes('--show')) console.log(examples.concat(order.shown).join('\n'));
+if (order.n) {
+  console.log(`  порядок действий: из пяти неверных вариантов типичные ошибки — ${order.by.map((x, k) => (x ? `${k}: ${(100 * x / order.n).toFixed(1)}%` : '')).filter(Boolean).join(', ')}`);
+  if (N >= 1000 && Math.max(...order.pos) > 1.25 * Math.min(...order.pos)) bad('тема 15: место верного ответа не случайное: ' + order.pos.join(', '));
+}
 console.log(fails ? `\nНе прошло: ${fails} (проверено ${total})` : `\nВсё прошло: проверено ${total} заданий`);
 process.exit(fails ? 1 : 0);
