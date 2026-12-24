@@ -1,8 +1,8 @@
 {
   "name": "Fractions",
   "short_name": "Fractions",
-  "description": "Тренажёр по дробям",
-  "lang": "ru",
+  "description": "Fractions practice",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
