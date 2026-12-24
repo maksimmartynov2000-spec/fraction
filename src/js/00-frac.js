@@ -68,7 +68,7 @@ function render(n) {
   switch (n.k) {
     case 'q': return wH(n.x);
     case 'b': return render(n.a) + ' ' + OPH[n.op] + ' ' + render(n.b);
-    case 'par': return '(' + render(n.a) + ')';
+    case 'par': return '<span class="brk">(</span>' + render(n.a) + '<span class="brk">)</span>';
   }
   throw new Error('неизвестный узел');
 }
@@ -97,4 +97,17 @@ function op2(op, a, b) {
   if (op === '*') return qMul(a, b);
   return qDiv(a, b);
 }
-const noPar = (n) => (n.k === 'par' ? noPar(n.a) : n.k === 'b' ? B(n.op, noPar(n.a), noPar(n.b)) : n);
+// Значение той же записи, если скобок «не заметить»: (a + b) × c → a + b × c, c × (a + b) → c × a + b.
+// Убрать узел par мало — дерево осталось бы прежним; запись раскладывается в строку и считается заново: сначала × и ÷, потом + и −.
+function evNoPar(n) {
+  const vals = [], ops = [];
+  const walk = (x) => { if (x.k === 'par') walk(x.a); else if (x.k === 'b') { walk(x.a); ops.push(x.op); walk(x.b); } else vals.push(wVal(x.x)); };
+  walk(n);
+  for (const level of ['*/', '+-']) {
+    for (let i = 0; i < ops.length;) {
+      if (!level.includes(ops[i])) { i++; continue; }
+      vals.splice(i, 2, op2(ops[i], vals[i], vals[i + 1])); ops.splice(i, 1);
+    }
+  }
+  return vals[0];
+}
