@@ -1,0 +1,101 @@
+// Проверка языков без браузера: словари полны, чужих букв нет, общий файл ничего не знает про дроби,
+// все задания на каждом языке показаны верно (запись читается обратно в ту же самую). Запуск: node tests/lang.js
+const fs = require('fs');
+const path = require('path');
+const { load } = require('./load');
+const G = load(['taskQ', 'taskX', 'taskX2', 'topicName', 'topicSub', 'LANG', 'U', 'T', 'RU', 'SIMPLE'], true);
+const L = G.L10N, IDS = L.ids;
+let fails = 0;
+const ok = (cond, what) => { if (!cond) fails++; console.log((cond ? '  ✓ ' : '  ✗ ') + what); };
+const list = (a) => (a.length ? ' — ' + a.slice(0, 8).join('; ') : '');
+const SRC = path.join(__dirname, '..', 'src', 'js');
+const read = (f) => fs.readFileSync(path.join(SRC, f), 'utf8');
+const forms = (v) => (typeof v === 'string' ? [v] : Object.values(v));
+const holes = (v) => [...new Set(forms(v).join(' ').match(/\{\w+\}|\[(?:share|plus|dotsv?)\]/g) || [])].sort().join(' ');
+
+// ---------- словари ----------
+const ru = L.dict.ru, keys = Object.keys(ru), bad = { miss: [], holes: [], forms: [], alien: [], marks: [] };
+for (const id of IDS) {
+  const d = L.dict[id];
+  for (const k of keys) {
+    if (d[k] === undefined) { bad.miss.push(id + ' ' + k); continue; }
+    if (holes(d[k]) !== holes(ru[k])) bad.holes.push(`${id} ${k}: ${holes(d[k])} вместо ${holes(ru[k])}`);
+    if (typeof d[k] !== 'string') for (const n of [0, 1, 2, 5, 11, 21, 22, 100]) if (d[k][L.rules[id].plural(n)] === undefined) bad.forms.push(`${id} ${k} (${n})`);
+    if (typeof d[k] !== typeof ru[k]) bad.forms.push(id + ' ' + k);
+    const text = forms(d[k]).join(' ');
+    if ((id !== 'ru' && /[а-яё]/i.test(text)) || (id !== 'zh' && /[\u3400-\u9fff]/.test(text)) || (id === 'zh' && !/[\u3400-\u9fff]/.test(text) && !/^[{}\w%/：\s]*$/.test(text))) bad.alien.push(id + ' ' + k);
+    if (/'|"/.test(text.replace(/<[^>]*>/g, '')) || (id === 'fr' && / [:;?!»]/.test(text)) || /\s\s|^\s|\s$/.test(text)) bad.marks.push(id + ' ' + k);
+  }
+  for (const k of Object.keys(d)) if (ru[k] === undefined) bad.miss.push('ru ' + k);
+}
+ok(keys.length > 200 && !bad.miss.length, `все фразы (${keys.length}) есть на всех ${IDS.length} языках` + list(bad.miss));
+ok(!bad.holes.length, 'подстановки и значки те же, что в русском' + list(bad.holes));
+ok(!bad.forms.length, 'формы слова по числу есть для любого числа' + list(bad.forms));
+ok(!bad.alien.length, 'кириллица только в русском, иероглифы только в китайском' + list(bad.alien));
+ok(!bad.marks.length, 'кавычки и апострофы типографские, во французском пробелы перед знаками неразрывные' + list(bad.marks));
+
+// среди вариантов бывает дробь, сокращённая не до конца (12/18 → 4/6): условие обязано требовать полного сокращения
+const FULL = { ru: /несократим/i, 'en-GB': /simplest form/i, 'en-US': /simplest form/i, de: /vollständig/i, fr: /irréductible/i, es: /irreducible/i, zh: /最简/ };
+const half = [];
+for (const id of IDS) for (const k of ['qSimplify', 'simplest']) if (!FULL[id] || !FULL[id].test(L.dict[id][k])) half.push(`${id} ${k}: ${L.dict[id][k]}`);
+ok(!half.length, 'в условии сказано про полное сокращение — на всех языках' + list(half));
+
+// каждый ключ из кода есть в словаре, каждая фраза где-то нужна
+const code = fs.readdirSync(SRC).filter((f) => !/^0[2-5]/.test(f)).map(read).join('\n');
+const used = [...code.matchAll(/\b(?:U|T|RU)\('(\w+)'/g)].map((m) => m[1]).filter((k) => !/^(ls|lv|t|d)$/.test(k));
+ok(!used.filter((k) => ru[k] === undefined).length, 'все ключи из кода есть в словаре' + list(used.filter((k) => ru[k] === undefined)));
+const dead = keys.filter((k) => !/^(ls|lv|t|d)\d+w?$/.test(k) && !code.includes("'" + k + "'"));
+ok(!dead.length, 'лишних фраз в словаре нет' + list(dead));
+
+// общий файл шести тренажёров
+const shared = read('04-words-shared.js').split('(function (L) {')[1] + read('02-l10n.js').split('window.L10N =')[1];
+ok(!/fraction|decimal|дроб|bruch|br[uü]che|fracci|分数|小数|FRC1|averages/i.test(shared), 'в общем файле нет ни слова про дроби и нет названия приложения');
+
+// ---------- язык устройства ----------
+const det = [[['ru-RU'], 'ru'], [['en-AU'], 'en-GB'], [['en-US'], 'en-US'], [['de-CH'], 'de'], [['fr-CA'], 'fr'], [['es-419'], 'es'], [['zh-TW'], 'zh'], [['id-ID', 'en-US'], 'en-US'], [['id-ID'], 'en-GB'], [[], 'en-GB']];
+ok(det.every(([a, b]) => L.detect(a) === b), 'язык устройства определяется, незнакомый — English (UK)');
+
+// ---------- задания: запись на языке заданий читается обратно в ту же самую ----------
+const OF = { ru: / от /, 'en-GB': / of /, 'en-US': / of /, de: / von /, fr: / de /, es: / de / };
+const wrong = [], N = +(process.argv[2] || 200), seen = {};
+let n = 0;
+for (const id of IDS) {
+  G.LANG.task = id;
+  const r = L.rules[id], enSet = new Set(IDS.filter((x) => /^en/.test(x)));
+  for (const t of G.TOPICS) {
+    for (let i = 0; i < N; i++) {
+      G.seedRnd(1000 * t.id + i);
+      const task = G.genTask(t.id, null), show = G.plain(G.taskX(task.x)), want = G.plain(task.x);
+      let back = show;
+      if (id === 'zh') back = back.replace(/^(\S+) 的 (.+)$/, '$2 of $1'); else back = back.replace(OF[id], ' of ');
+      back = back.split(' ').map((s) => (s === r.mul ? '×' : s === r.div ? '÷' : s)).join(' ');
+      if (back !== want) wrong.push(`${id} тема ${t.id}: ${show} ← ${want}`);
+      if (r.mul !== '×' && /[×÷]/.test(show)) wrong.push(`${id}: чужой знак в ${show}`);
+      const q = G.taskQ(task.q, task.x), q2 = task.x2 ? G.taskX2(task.x2) : '';
+      (seen[id] = seen[id] || new Set()).add(q);
+      if (!enSet.has(id) && (q === task.q || (q2 && q2 === task.x2))) wrong.push(`${id}: не переведено «${q}»`);
+      if (id === 'en-GB' && (q !== task.q || q2 !== (task.x2 || '') || G.taskX(task.x) !== task.x)) wrong.push(`en-GB: ${q} ${show} — не как в версии 6`);
+      if (/\[/.test(q + q2 + show)) wrong.push(`${id}: ${q} ${q2} ${show}`);
+      n++;
+    }
+  }
+}
+ok(!wrong.length, `задания на всех языках: ${n} записей читаются обратно в ту же самую` + list(wrong));
+ok(IDS.every((id) => seen[id].size >= 5), 'формулировок на каждом языке не меньше пяти');
+
+// ---------- темы: 49 пар ----------
+const tb = [];
+for (const ui of IDS) for (const task of IDS) {
+  G.LANG.ui = ui; G.LANG.task = task;
+  const dot = L.rules[task].mul !== '×';
+  for (const t of G.TOPICS) for (const s of [G.topicName(t.id), G.topicSub(t.id)]) if (!s || /[[\]{}]/.test(s) || (dot && /[×÷]/.test(s))) tb.push(`${ui}/${task} ${t.id}: ${s}`);
+}
+ok(!tb.length, 'названия тем во всех 49 парах: без дыр, знаки — как в заданиях' + list(tb));
+ok(!L.missing.length, 'ни одна фраза не потерялась' + list([...L.missing]));
+
+// ---------- таблица фраз ----------
+const P = require('../tools/phrases');
+ok(fs.existsSync(P.FILE) && fs.readFileSync(P.FILE, 'utf8') === P.table(), 'docs/phrases.md свежая (обновить: node tools/phrases.js)');
+
+console.log(fails ? `\nНе прошло: ${fails}` : '\nВсё прошло');
+process.exit(fails ? 1 : 0);

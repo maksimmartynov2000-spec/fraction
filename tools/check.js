@@ -1,6 +1,7 @@
 // Проверка приложения в браузере: вид на телефонах и планшетах (обе ориентации, светлая и тёмная тема),
 // все экраны (первое открытие, программа, тема, ответ, освоение, микс, итог, окна), код прогресса, заставка;
-// список файлов в sw.js, номер версии, старые сохранения, обновление в фоне, стёртая копия, переход с версии 1, работа без интернета.
+// список файлов в sw.js, номер версии, старые сохранения, обновление в фоне, стёртая копия, переход с версии 1, работа без интернета;
+// языки (разделы v7): тексты нынешних учеников те же, 49 пар, первый запуск, смена языка, установка, вид.
 // Скриншоты — в .work/check/ (посмотреть глазами). Нужен Playwright.
 // Запуск: node tools/check.js            всё (разделы идут одновременно, около минуты)
 //         node tools/check.js quick      вид — только iPhone 15 и iPad Pro 11
@@ -24,6 +25,7 @@ fs.mkdirSync(WORK, { recursive: true });
 
 // Что лежит в репозитории, но самому приложению не нужно. Всё остальное должно быть в списке FILES в sw.js.
 const NOT_SITE = [/^sw\.js$/, /^tools\//, /^tests\//, /^src\//, /(^|\/)\./, /\.md$/i, /^LICENSE/i, /^CNAME$/];
+const V6 = '0b910ff'; // коммит с версией 6: последняя до выбора языков
 const V5 = 'b95e647'; // коммит с версией 5
 const V1 = '49eb3e7'; // коммит с версией 1 — у учеников на устройствах стоит она
 
@@ -291,7 +293,7 @@ section('сохранение и код прогресса', async (T, browser, 
 
 section('старые сохранения', async (T, browser, ok) => {
   await Promise.all(JSON.parse(fs.readFileSync(path.join(__dirname, 'saves.json'), 'utf8')).map(async (s) => {
-    const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, serviceWorkers: 'block' });
+    const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, serviceWorkers: 'block', setup: false });
     // ключ — как APP.key в src/js/30-store.js; поменяли его в приложении — прогресс у людей пропадёт, и проверка это покажет
     await ctx.addInitScript((d) => { if (!localStorage.length) for (const k in d) localStorage.setItem('frc:' + k, JSON.stringify(d[k])); }, s['данные']);
     const page = await ctx.newPage(), bad = [];
@@ -531,7 +533,7 @@ section('обновление с версии 1', async (T, browser, ok) => {
   if (!oldPage || !oldSw) { ok(false, 'в истории нет коммита с версией 1 (' + V1 + '): нужна полная история, git fetch --unshallow'); return; }
   T.files.set('/', oldPage); T.files.set('/sw.js', oldSw);
   const db = JSON.parse(fs.readFileSync(path.join(__dirname, 'saves.json'), 'utf8'))[0]['данные'].db;
-  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 } });
+  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, setup: false });
   await ctx.addInitScript((d) => { if (!localStorage.getItem('frc:db')) localStorage.setItem('frc:db', JSON.stringify(d)); }, db);
   let page = await ctx.newPage();
   const errs = []; page.on('pageerror', (e) => errs.push(String(e)));
@@ -680,7 +682,7 @@ section('облако', async (T, browser, ok) => {
 for (const [w, h] of [[360, 640], [852, 393]]) {
   section(`облако: вид ${w}×${h}`, async (T, browser, ok) => {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block' });
-    const S = JSON.parse(fs.readFileSync(path.join(__dirname, 'saves.json'), 'utf8')).pop()['данные'].db;
+    const S = JSON.parse(fs.readFileSync(path.join(__dirname, 'saves.json'), 'utf8')).find((x) => /облаку/.test(x['что']))['данные'].db;
     await ctx.addInitScript((d) => localStorage.setItem('frc:db', JSON.stringify(d)), S);
     const page = await ctx.newPage();
     await page.goto(T.origin + '/'); await noSplash(page);
@@ -1056,13 +1058,14 @@ section('v6: скобки', async (T, browser, ok) => {
 section('обновление с версии 5', async (T, browser, ok) => {
   const oldPage = git('show', V5 + ':index.html'), oldSw = git('show', V5 + ':sw.js');
   if (!oldPage || !oldSw) { ok(false, 'в истории нет коммита с версией 5 (' + V5 + '): нужна полная история, git fetch --unshallow'); return; }
-  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: true });
+  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: true, setup: false });
   T.files.set('/', oldPage); T.files.set('/sw.js', oldSw);
   const page = await ctx.newPage(), errs = []; page.on('pageerror', (e) => errs.push(String(e)));
   await page.goto(T.origin + '/'); await controlled(page); await noSplash(page);
   ok(/"5"/.test((oldPage.match(RX_VER) || [''])[0]), 'начали с версии 5');
   await page.fill('#inName', 'Аня'); await page.click('[data-act="start"]');
-  const text = () => page.evaluate(() => document.getElementById('app').innerHTML);
+  // без пометок lang: в версии 7 они стали точнее (en-GB), на экране это не видно
+  const text = () => page.evaluate(() => document.getElementById('app').innerHTML.replace(/ lang="[^"]*"/g, ''));
   let n = 1;
   const step = async (what) => {
     const was = await text(), topics = await page.evaluate(() => JSON.stringify(window.__app.me().topics));
@@ -1078,7 +1081,7 @@ section('обновление с версии 5', async (T, browser, ok) => {
   await page.click('#abBack');
   // микс: снова версия 5 на том же устройстве — с начала
   await ctx.close();
-  const two = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: true });
+  const two = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: true, setup: false });
   T.files.set('/', oldPage); T.files.set('/sw.js', oldSw);
   const mix = await two.newPage(); mix.on('pageerror', (e) => errs.push(String(e)));
   await mix.goto(T.origin + '/'); await controlled(mix); await noSplash(mix);
@@ -1086,14 +1089,305 @@ section('обновление с версии 5', async (T, browser, ok) => {
   for (const lv of [1, 2, 3]) await mix.click(`[data-ml="${lv}"]`);
   await mix.click('[data-act="mixstart"]'); await still(mix);
   await mix.click('.opt[data-opt="0"]'); await still(mix); await mix.waitForTimeout(360); await mix.click('#bNext'); await still(mix);
-  const was = await mix.evaluate(() => document.getElementById('app').innerHTML);
+  const was = await mix.evaluate(() => document.getElementById('app').innerHTML.replace(/ lang="[^"]*"/g, ''));
   ok(await update(T, mix, '/', 3), 'микс: обновилось');
-  ok(await mix.evaluate(() => document.getElementById('app').innerHTML) === was, 'микс: то же задание, счёт тот же');
+  ok(await mix.evaluate(() => document.getElementById('app').innerHTML.replace(/ lang="[^"]*"/g, '')) === was, 'микс: то же задание, счёт тот же');
   await mix.reload(); await noSplash(mix); await mix.click('[data-act="mixgo"]');
   ok(/^Задание 2 из 20/.test(await mix.textContent('.tmeta')), 'микс после перезапуска продолжается со 2-го задания');
   ok(errs.length === 0, 'без ошибок JS ' + errs.join('; '));
   await two.close();
 });
+
+// ---------- версия 7: языки ----------
+const LANGS = ['ru', 'en-GB', 'en-US', 'de', 'fr', 'es', 'zh'];
+const HTML = { zh: 'zh-Hans' };
+// Все экраны, окна и сообщения подряд, без перезагрузок. Работает и в версии 6: имена функций те же. → { экран: тексты и подписи }
+const WALK = `window.__walk = (fast) => {
+  const out = {}, D = dayKey(), n0 = dayNum(D), attrs = ['placeholder', 'aria-label'];
+  const dump = (sel) => { const el = document.querySelector(sel); if (!el || el.hidden) return ''; return el.textContent + ' ¦ ' + [...el.querySelectorAll('[placeholder],[aria-label]')].map((x) => attrs.map((a) => x.getAttribute(a) || '').join('')).join(' ¦ '); };
+  const snap = (k) => { out[k] = [dump('#abTitle'), dump('#app'), dump('#sheet'), dump('#tabbar')].join(' ‖ '); if (window.__onSnap) window.__onSnap(k); };
+  const keep = JSON.stringify(DB), ui = Object.assign({}, UI);
+  const p = newProfile('Anna'); p.id = 'pw'; const q = newProfile('Ben'); q.id = 'pq'; p.created = q.created = 300;
+  for (const [id, n, ok, st, m] of [[1, 9, 8, 8, n0], [2, 5, 3, 2, 0], [10, 21, 11, 0, 0], [15, 1, 1, 1, 0]]) p.topics[id] = { n, ok, st, m, t: 500000 };
+  p.days[D] = { n: 12, ok: 9, s: 600, m: [1], tp: [1, 2, 10, 15] }; p.mixes = [{ d: 350, n: 5, ok: 4, lv: [1] }, { d: 351, n: 21, ok: 20, lv: [1, 2] }];
+  DB.cur = null; UI.view = null; show(); snap('старт');
+  DB.profiles = { pw: p, pq: q }; DB.cur = 'pw'; UI.sheet = null;
+  UI.tab = 'prog'; show(); snap('программа');
+  const drill = (id, view) => { seedRnd(70 + id); UI.view = view; UI.topic = id; UI.task = genTask(id, null); UI.shownAt = Date.now(); };
+  const right = () => UI.task.opts.findIndex((x) => x.ok), miss = () => UI.task.opts.findIndex((x) => !x.ok);
+  const wrong = [];
+  for (const t of TOPICS) {
+    drill(t.id, 'topic'); UI.answered = null; show(); snap('тема ' + t.id);
+    wrong.push({ q: UI.task.q, x: UI.task.x, x2: UI.task.x2 || '', your: UI.task.opts[miss()].h, right: UI.task.opts[right()].h, topic: t.id });
+    if (fast && ![1, 13].includes(t.id)) continue;
+    UI.answered = { i: right(), ok: true, mastered: false, st: 3, prevSt: 2, wasMastered: false }; show(); snap('верно ' + t.id);
+    UI.answered = { i: miss(), ok: false, mastered: false, st: 0, prevSt: 2, wasMastered: false }; show(); snap('неверно ' + t.id);
+    UI.answered = { i: right(), ok: true, mastered: true, st: 7, prevSt: 6, wasMastered: false }; show(); snap('освоена ' + t.id);
+  }
+  p.run = { n: 5, i: 2, ok: 1, lv: [1, 2, 3, 4], wrong: wrong.slice(0, 1), last: 3 };
+  drill(13, 'mixrun'); UI.answered = null; show(); snap('микс: задание');
+  p.run.i = 5; UI.answered = { i: right(), ok: true, mastered: false, st: 3, prevSt: 2, wasMastered: false }; show(); snap('микс: последнее');
+  UI.answered = null; UI.view = null; UI.tab = 'mix'; p.run.i = 3; show(); snap('микс: незаконченный');
+  p.run = null; show(); snap('микс'); p.mix.lv = [4]; show(); snap('микс: уровень 4'); p.mix.lv = []; show(); snap('микс: пусто'); p.mix.lv = [1, 2, 3, 4];
+  UI.view = 'mixres';
+  for (const [k, r] of [['ошибки', { n: 20, i: 15, ok: 0, wrong }], ['чисто', { n: 5, i: 5, ok: 5, wrong: [] }], ['нет ответов', { n: 5, i: 0, ok: 0, wrong: [] }]]) { UI.mixRes = r; show(); snap('итог: ' + k); }
+  UI.view = null; UI.tab = 'prog'; show();
+  const sheet = (k, kind, data) => { UI.sheet = { kind, data: data || {} }; document.querySelector('#sheet').hidden = false; refreshSheet(); snap(k); };
+  store.set('bak', ['копия за день', 'перед загрузкой кода', 'перед подключением облака'].map((why, i) => ({ at: Date.UTC(2026, 10, 3, 4, 5) + i * 864e5, why, db: DB })));
+  sheet('ученик', 'me'); sheet('ученик: добавить', 'me', { add: true }); sheet('ученик: имя', 'me', { rename: true }); sheet('облако: код', 'me', { cloud: true }); sheet('облако: ошибка', 'me', { cloud: true, err: cloudErr('code'), text: 'ABCD-2345' });
+  store.set('bak', [{ at: Date.UTC(2026, 10, 9, 4, 5), why: 'перед возвратом копии', db: DB }]); sheet('ученик: копия', 'me'); store.del('bak'); sheet('ученик: нет копий', 'me');
+  p.cloud = { code: 'ABCD2345', dev: 'a'.repeat(20), own: emptySlice(), base: null, paste: null, at: 0, err: '', dirty: true }; sheet('облако: ещё нет', 'me');
+  p.cloud.at = Date.UTC(2026, 11, 20, 4, 5); p.cloud.dirty = false; sheet('облако: есть', 'me', { showCode: true });
+  for (const e of ['net', 'code', 'off', 'devices', 'often', 'busy']) { p.cloud.err = e; sheet('облако: ' + e, 'me'); }
+  delete p.cloud;
+  sheet('код', 'paste');
+  const good = packProfile(p), errs = ['—', 'FRC1.AB', 'FRC1.' + 'A'.repeat(30), good.slice(0, -9)];
+  for (const [i, c] of errs.entries()) { let err = ''; try { unpackCode(c); } catch (e) { err = e.message; } sheet('код: ошибка ' + i, 'paste', { text: c, err }); }
+  const c2 = unpackCode(good); sheet('код: тот же', 'paste', { prof: c2 }); const c3 = unpackCode(good); c3.name = 'Carl'; sheet('код: новый', 'paste', { prof: c3 });
+  out['отчёт'] = reportText(p); sheet('отправить', 'copy', { text: 'FRC1.x' });
+  if (typeof setupHtml === 'function') {
+    sheet('настройки', 'settings'); sheet('первый запуск', 'lang'); sheet('установка', 'install');
+    for (const steps of Object.keys(STEPS).concat('prompt', 'installed')) for (const pre of [null, 'openSafari', 'openChrome', 'openChromeEdge']) { document.querySelector('#sheet').innerHTML = installHtml({ type: 'phone', steps, pre }); if (!pre || steps === 'iphone') snap('установка: ' + steps + ' ' + pre); }
+  }
+  UI.sheet = null; document.querySelector('#sheet').hidden = true; document.querySelector('#sheet').innerHTML = '';
+  Object.assign(UI, ui); DB = Object.assign(DB, JSON.parse(keep)); saveDb(); show();
+  return out;
+};`;
+const openApp = async (T, browser, opt) => { // без заставки: appUpdated, как после обновления в фоне
+  const ctx = await browser.newContext(Object.assign({ serviceWorkers: 'block', viewport: { width: 393, height: 852 } }, opt));
+  const page = await ctx.newPage(); page.errs = []; page.on('pageerror', (e) => page.errs.push(String(e)));
+  await page.goto(T.origin + '/?app-v=x'); await page.evaluate(WALK);
+  return page;
+};
+
+section('v7: тексты как в версии 6', async (T, browser, ok) => {
+  const old = git('show', V6 + ':index.html');
+  if (!old) { ok(false, 'в истории нет коммита с версией 6 (' + V6 + '): нужна полная история, git fetch --unshallow'); return; }
+  T.files.set('/v6/', old); // тот же адрес — то же хранилище
+  const now = await openApp(T, browser), was = await now.context().newPage(); was.errs = []; was.on('pageerror', (e) => was.errs.push(String(e)));
+  await was.goto(T.origin + '/v6/?app-v=x'); await was.evaluate(WALK);
+  const a = await was.evaluate(() => window.__walk()), b = await now.evaluate(() => window.__walk());
+  const norm = (s) => s.replace(/FRC1\.[\w-]{20,}/g, 'КОД').replace(/Версия \d+/g, 'Версия N');
+  const diff = Object.keys(a).filter((k) => norm(a[k]) !== norm(b[k] || ''));
+  ok(Object.keys(a).length > 90, `экранов и окон для сравнения: ${Object.keys(a).length}`);
+  ok(!diff.length, 'русский интерфейс и задания English (UK): каждая буква как в версии 6' + (diff.length ? ' — ' + diff.length + ': ' + diff.slice(0, 3).map((k) => `${k}\n      было  ${norm(a[k]).slice(0, 700)}\n      стало ${norm(b[k] || '').slice(0, 700)}`).join('\n') : ''));
+  ok(!now.errs.length && !was.errs.length, 'без ошибок JS ' + now.errs.join('; ') + was.errs.join('; '));
+  await now.context().close();
+});
+
+section('v7: 49 пар языков', async (T, browser, ok) => {
+  const page = await openApp(T, browser);
+  const report = await page.evaluate(() => window.__walk(true)['отчёт']);
+  let screens = 0; const bad = [];
+  for (const ui of LANGS) for (const task of LANGS) {
+    const r = await page.evaluate(([ui, task]) => {
+      LANG.ui = ui; LANG.task = task; drawLang();
+      const o = window.__walk(ui === 'ru' || ui === 'de'), out = [];
+      for (const k in o) {
+        if (k === 'отчёт') continue;
+        const t = o[k].replace(/Русский/g, '');
+        if (/\[[\w. ]+\]|\{\w+\}|undefined|NaN/.test(t)) out.push(k + ': дыра ' + t.match(/.{0,30}(\[[\w. ]+\]|\{\w+\}|undefined|NaN).{0,20}/)[0]);
+        if (ui !== 'ru' && task !== 'ru' && /[а-яё]/i.test(t)) out.push(k + ': кириллица «' + t.match(/.{0,20}[а-яё]+.{0,20}/i)[0] + '»');
+        if (ui !== 'zh' && task !== 'zh' && /[\u3400-\u9fff]/.test(t.replace(/中文/g, ''))) out.push(k + ': иероглифы');
+        if (L10N.rules[task].mul !== '×' && /[×÷]/.test(t)) out.push(k + ': чужой знак «' + t.match(/.{0,20}[×÷].{0,20}/)[0] + '»');
+      }
+      return { n: Object.keys(o).length, out, report: o['отчёт'], html: document.documentElement.lang, q: document.documentElement.lang };
+    }, [ui, task]);
+    screens += r.n;
+    r.out.forEach((x) => bad.push(`${ui}/${task} ${x}`));
+    if (r.report !== report) bad.push(`${ui}/${task}: отчёт изменился`);
+    if (r.html !== (HTML[ui] || ui)) bad.push(`${ui}: язык страницы ${r.html}`);
+  }
+  ok(!bad.length, `49 пар: ${screens} экранов без дыр, чужих букв и чужих знаков, отчёт всегда русский` + (bad.length ? ` — ${bad.length}: ` + bad.slice(0, 8).join('\n      ') : ''));
+  ok(/^Fractions — Anna\nСегодня, /.test(report) && /Темы: .*Дробь × целое/.test(report), 'отчёт — по-русски, со знаком ×');
+  const miss = await page.evaluate(() => L10N.missing);
+  ok(!miss.length, 'ни одна фраза не потерялась ' + miss.join(', '));
+  ok(!page.errs.length, 'без ошибок JS ' + page.errs.join('; '));
+  await page.context().close();
+});
+
+section('v7: первый запуск', async (T, browser, ok) => {
+  const cases = [['ru-RU', 'ru'], ['en-AU', 'en-GB'], ['en-US', 'en-US'], ['de-DE', 'de'], ['fr-FR', 'fr'], ['es-ES', 'es'], ['zh-CN', 'zh'], ['id-ID', 'en-GB']];
+  await Promise.all(cases.map(async ([locale, id]) => {
+    const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 393, height: 852 }, locale, setup: false, reducedMotion: 'reduce' });
+    const page = await ctx.newPage(), errs = []; page.on('pageerror', (e) => errs.push(String(e)));
+    await page.goto(T.origin + '/');
+    const sp = await page.evaluate(() => [document.getElementById('spSub').textContent, document.querySelector('.sp-tap').textContent, T('splash'), U('splashTap'), LANG.ui, LANG.task, LANG.first]);
+    ok(sp[0] === sp[2] && sp[1] === sp[3] && sp[4] === id && sp[5] === id && sp[6], `${locale}: заставка и первый запуск — ${id}`);
+    ok(await page.evaluate(() => window.appBusy()), `${locale}: на первом запуске обновление ждёт`);
+    await noSplash(page);
+    ok(await page.isVisible('#sheet.full') && await page.textContent('#sheet h1') === await page.evaluate(() => U('pickLang')), `${locale}: сначала выбор языков`);
+    await page.keyboard.press('Escape');
+    ok(await page.isVisible('#sheet.full'), `${locale}: выбор языков Escape не закрывает`);
+    await layoutOk(ok, page, `${locale}: выбор языков`, 393);
+    await page.screenshot({ path: path.join(WORK, `first-${id}-1.png`) });
+    if (locale === 'de-DE') { // закрыли, не дойдя до конца, — в следующий раз выбор языков снова
+      await page.reload(); await noSplash(page);
+      ok(await page.isVisible('[data-act="langnext"]'), 'закрыли до «Продолжить» — выбор языков снова');
+      await page.click('.lang[data-which="ui"][data-lang="fr"]');
+      ok(await page.textContent('#sheet h1') === await page.evaluate(() => L10N.dict.fr.pickLang) && await page.evaluate(() => LANG.task === 'de'), 'язык интерфейса сменился сразу, язык заданий прежний');
+    }
+    await page.click('[data-act="langnext"]');
+    ok(await page.isVisible('.steps') && await page.textContent('#sheet h1') === await page.evaluate(() => U('instTitle')), `${locale}: потом установка`);
+    await layoutOk(ok, page, `${locale}: установка`, 393);
+    await page.screenshot({ path: path.join(WORK, `first-${id}-2.png`) });
+    await page.click('[data-act="close"]');
+    ok(await page.isVisible('#inName') && !await page.isVisible('#sheet'), `${locale}: потом имя`);
+    await page.screenshot({ path: path.join(WORK, `first-${id}-3.png`) });
+    await page.fill('#inName', 'Anna'); await page.click('[data-act="start"]');
+    const keys = await page.evaluate(() => ['setup', 'langUi', 'langTask'].map((k) => JSON.parse(localStorage.getItem('frc:' + k))));
+    ok(eq(keys, ['done', locale === 'de-DE' ? 'fr' : id, id]), `${locale}: выбор запомнен (${keys})`);
+    await page.reload(); await noSplash(page);
+    ok(!await page.isVisible('#sheet') && await page.isVisible('.topics'), `${locale}: второй раз экранов первого запуска нет`);
+    ok(!errs.length, `${locale}: без ошибок JS ${errs.join('; ')}`);
+    await ctx.close();
+  }));
+});
+
+section('v7: смена языка посреди задания', async (T, browser, ok) => {
+  const page = await enterApp(T, browser);
+  const state = () => page.evaluate(() => JSON.stringify([UI.view, UI.topic, UI.task, UI.answered, me()]));
+  const change = async (ui, task, what) => {
+    const was = await state(), opts = await page.evaluate(() => [...document.querySelectorAll('.opt .ov')].map((x) => x.innerHTML).join('|'));
+    await page.click('#tSet'); await still(page);
+    await page.click(`.lang[data-which="ui"][data-lang="${ui}"]`); await page.click(`.lang[data-which="task"][data-lang="${task}"]`);
+    ok(await page.evaluate(([u, t]) => LANG.ui === u && LANG.task === t && document.querySelector('#sheet h2').textContent === L10N.dict[u].settings && document.activeElement.dataset.lang === t, [ui, task]), `${what}: окно настроек сменило язык сразу`);
+    await page.click('.sh-x'); await still(page);
+    ok(await state() === was, `${what} → ${ui}/${task}: задание, ответ и прогресс те же`);
+    ok(await page.evaluate(() => [...document.querySelectorAll('.opt .ov')].map((x) => x.innerHTML).join('|')) === opts, `${what}: варианты те же и на тех же местах`);
+    ok(await page.evaluate(([u, t]) => { const q = document.querySelector('.qtext'); return q.textContent === taskQ(UI.task.q, UI.task.x) && q.lang === L10N.html(t) && plain(document.querySelector('.qcard .mx').innerHTML) === plain(taskX(UI.task.x)) && document.documentElement.lang === L10N.html(u); }, [ui, task]), `${what}: формулировка и знаки — ${task}`);
+  };
+  await page.click('.trow[data-topic="13"]'); await still(page);
+  await change('de', 'de', 'без ответа'); await change('zh', 'fr', 'без ответа');
+  const k = await page.evaluate(() => UI.task.opts.findIndex((x) => !x.ok));
+  await page.click(`.opt[data-opt="${k}"]`); await still(page);
+  await change('es', 'ru', 'с ответом');
+  ok(await page.textContent('.fb.no') === await page.evaluate(() => U('fbNo').replace(/<[^>]*>/g, '')), 'сообщение об ошибке — на новом языке');
+  await page.waitForTimeout(400); await page.click('#bNext'); await still(page);
+  ok(await page.evaluate(() => UI.answered === null && me().topics[13].n === 1), 'дальше — новое задание, ответ посчитан один раз');
+  await page.click('#abBack'); await page.click('.tab[data-tab="mix"]'); await page.click('[data-act="mixstart"]'); await still(page);
+  await change('en-US', 'zh', 'микс');
+  const w = await page.evaluate(() => UI.task.opts.findIndex((x) => !x.ok));
+  await page.click(`.opt[data-opt="${w}"]`); await page.waitForTimeout(400); await page.click('#abBack'); await page.click('[data-act="mixdrop"]'); await still(page);
+  ok(await page.evaluate(() => { const m = document.querySelector('.mist .q span'); return m && m.textContent === taskQ(UI.mixRes.wrong[0].q, UI.mixRes.wrong[0].x) && UI.mixRes.wrong[0].q in TASK_Q; }), 'ошибки микса показаны на языке заданий, в памяти — как в версии 6');
+  await page.reload(); await noSplash(page);
+  ok(await page.evaluate(() => LANG.ui === 'en-US' && LANG.task === 'zh' && document.querySelector('.tab span').textContent === 'Topics'), 'после перезапуска языки те же');
+  await page.click('#tMe'); await page.click('[data-act="add"]'); await page.fill('#inNew', 'Ben'); await page.click('[data-act="addok"]');
+  ok(await page.evaluate(() => me().name === 'Ben' && LANG.ui === 'en-US' && LANG.task === 'zh'), 'выбор языков — на всё устройство, а не на ученика');
+  // стартовый экран: имя, которое уже набрали, не пропадает
+  const two = await enterApp(T, browser); await two.evaluate(() => { DB.cur = null; show(); });
+  await two.fill('#inName', 'Carl'); await two.click('#tSet'); await two.click('.lang[data-which="ui"][data-lang="fr"]');
+  ok(await two.inputValue('#inName') === 'Carl', 'на стартовом экране набранное имя остаётся');
+  ok(!page.errs.length && !two.errs.length, 'без ошибок JS ' + page.errs.concat(two.errs).join('; '));
+  await page.context().close(); await two.context().close();
+});
+
+section('обновление с версии 6', async (T, browser, ok) => {
+  const oldPage = git('show', V6 + ':index.html'), oldSw = git('show', V6 + ':sw.js');
+  if (!oldPage || !oldSw) { ok(false, 'в истории нет коммита с версией 6 (' + V6 + '): нужна полная история, git fetch --unshallow'); return; }
+  // язык устройства — немецкий: у нынешнего ученика это ничего не должно изменить
+  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: true, setup: false, locale: 'de-DE' });
+  T.files.set('/', oldPage); T.files.set('/sw.js', oldSw);
+  const page = await ctx.newPage(), errs = []; page.on('pageerror', (e) => errs.push(String(e)));
+  await page.goto(T.origin + '/'); await controlled(page); await noSplash(page);
+  ok(/"6"/.test((oldPage.match(RX_VER) || [''])[0]), 'начали с версии 6');
+  await page.fill('#inName', 'Аня'); await page.click('[data-act="start"]');
+  await page.click('.trow[data-topic="13"]'); await still(page);
+  const text = () => page.evaluate(() => document.getElementById('app').textContent), db = () => page.evaluate(() => { const p = JSON.parse(localStorage.getItem('frc:db')); return JSON.stringify(p); });
+  const was = await text(), wasDb = await db();
+  ok(await update(T, page, '/', 2), 'обновилось в фоне');
+  ok(await text() === was && await db() === wasDb, 'задание и прогресс те же, буква в букву');
+  const same7 = () => page.evaluate(() => LANG.ui === 'ru' && LANG.task === 'en-GB' && !LANG.first && document.getElementById('sheet').hidden && localStorage.getItem('frc:setup') === '"done"');
+  ok(await same7(), 'интерфейс русский, задания English (UK), экранов первого запуска нет');
+  await page.reload(); await noSplash(page);
+  ok(await same7() && await page.isVisible('.topics'), 'и после перезапуска');
+  await ctx.close();
+  // версия 6 закрыта, новая открылась сразу; на устройстве — только след заставки, без ученика
+  for (const [what, keys] of [['был ученик', { 'frc:db': wasDb, 'frc:splash': '2' }], ['видели только заставку', { 'frc:splash': '2' }], ['чужие приложения', { 'neg:db': '{}' }]]) {
+    const c = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 393, height: 852 }, setup: false, locale: 'fr-FR' });
+    await c.addInitScript((d) => { if (!localStorage.length) for (const k in d) localStorage.setItem(k, d[k]); }, keys);
+    const p = await c.newPage(); await p.goto(T.origin + '/');
+    const r = await p.evaluate(() => [LANG.ui, LANG.task, LANG.first]);
+    ok(eq(r, what === 'чужие приложения' ? ['fr', 'fr', true] : ['ru', 'en-GB', false]), `запуск со значка, ${what}: ${r}`);
+    await c.close();
+  }
+  ok(errs.length === 0, 'без ошибок JS ' + errs.join('; '));
+});
+
+section('v7: установка', async (T, browser, ok) => {
+  const page = await openApp(T, browser);
+  const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ', MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) ', AND = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) ', WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ';
+  const SAF = 'Version/18.0 Mobile/15E148 Safari/604.1', CHR = 'Chrome/130.0.0.0 Safari/537.36';
+  const table = [
+    ['iPhone, Safari', { ua: IOS + SAF }, 'iphone', null], ['iPhone, Chrome', { ua: IOS + 'CriOS/130.0 Mobile/15E148 Safari/604.1' }, 'iphone', 'openSafari'], ['iPhone, Telegram', { ua: IOS + 'Mobile/15E148' }, 'inapp', null],
+    ['iPad, Safari', { ua: MAC + 'Version/18.0 Safari/605.1.15', touch: 5 }, 'ipad', null], ['Mac, Safari', { ua: MAC + 'Version/18.0 Safari/605.1.15', touch: 0 }, 'mac', null],
+    ['Android, Chrome', { ua: AND + 'Chrome/130.0.0.0 Mobile Safari/537.36' }, 'android', null], ['Android, Samsung', { ua: AND + 'SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36' }, 'android', 'openChrome'], ['Android, приглашение', { ua: AND + CHR, prompt: true }, 'prompt', null],
+    ['Windows, Chrome', { ua: WIN + CHR }, 'chrome', null], ['Windows, Edge', { ua: WIN + CHR + ' Edg/130.0.0.0' }, 'edge', null], ['Windows, Firefox', { ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:130.0) Gecko/20100101 Firefox/130.0' }, 'chrome', 'openChromeEdge'],
+    ['уже установлено', { ua: IOS + SAF, standalone: true }, 'installed', null],
+  ];
+  for (const [what, env, steps, pre] of table) { const r = await page.evaluate((e) => deviceOf(e), env); ok(r.steps === steps && r.pre === pre, `${what}: ${r.steps} ${r.pre}`); }
+  // приглашение браузера: кнопка «Установить», после согласия — «установлено»
+  await page.evaluate(() => { openSheet('install'); const e = new Event('beforeinstallprompt', { cancelable: true }); e.prompt = () => { window.__asked = 1; }; e.userChoice = Promise.resolve({ outcome: 'accepted' }); window.dispatchEvent(e); });
+  ok(await page.isVisible('[data-act="doinstall"]'), 'браузер умеет ставить сам — кнопка «Установить»');
+  await page.click('[data-act="doinstall"]'); await page.waitForSelector('.inst-ok');
+  ok(await page.evaluate(() => window.__asked === 1), 'приглашение показано, после согласия — «Приложение установлено»');
+  await page.click('[data-act="settings"]');
+  ok(await page.isVisible('.langs') && await page.isVisible('.inst-ok') && !await page.isVisible('[data-act="install"]'), 'в настройках вместо кнопки установки — «установлено»');
+  ok(!page.errs.length, 'без ошибок JS ' + page.errs.join('; '));
+  await page.context().close();
+});
+
+for (const [w, h] of QUICK ? [[320, 568]] : [[320, 568], [360, 640], [393, 852], [852, 393], [834, 1194]]) {
+  section(`v7: вид ${w}×${h}`, async (T, browser, ok) => {
+    const page = await openApp(T, browser, { viewport: { width: w, height: h }, colorScheme: w === 360 ? 'dark' : 'light', hasTouch: true });
+    const bad = [];
+    for (const id of LANGS) {
+      await still(page); // окно прошлого языка доехало
+      const r = await page.evaluate(([id]) => {
+        LANG.ui = LANG.task = id; drawLang();
+        const out = [];
+        window.__onSnap = (k) => { // ничего не вылезает: страница, кнопки, подписи, условие, шапка и вкладки
+          const say = (t) => out.push(k + ': ' + t), W = window.innerWidth;
+          if (document.documentElement.scrollWidth > W) say('прокрутка вбок ' + document.documentElement.scrollWidth);
+          const sheet = document.querySelector('#sheet'); if (!sheet.hidden && sheet.scrollWidth > sheet.clientWidth) say('окно вбок ' + sheet.scrollWidth);
+          for (const el of document.querySelectorAll('#app *, #sheet *, .tab, .tab span, #abTitle')) {
+            if (!el.offsetParent || el.closest('svg')) continue;
+            const q = el.getBoundingClientRect();
+            if (q.right > W + 1 || q.left < -1) say('за краем «' + el.textContent.trim().slice(0, 30) + '»');
+            else if (el.matches('.btn, .tab, .pill, .chk, .seg button, .opt, .stat span') && el.scrollWidth > el.clientWidth + 1) say('не помещается «' + el.textContent.trim().slice(0, 40) + '»');
+            else if (el.id === 'abTitle' && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 4)) say('шапка обрезана «' + el.textContent + '»');
+            if (el.childNodes.length && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && !el.closest('.k, .bx') && parseFloat(getComputedStyle(el).fontSize) < 12) say('мелко «' + el.textContent.trim().slice(0, 20) + '»');
+          }
+        };
+        window.__walk(true); window.__onSnap = null;
+        return [...new Set(out)];
+      }, [id]);
+      r.forEach((x) => bad.push(id + ' ' + x));
+      const shot = async (k, js) => { await page.evaluate(js); await page.waitForTimeout(60); await page.screenshot({ path: path.join(WORK, `v7-${w}-${id}-${k}.png`) }); };
+      await page.evaluate(() => { if (!me()) { addProfile('Anna'); me().topics[1] = { n: 9, ok: 8, st: 8, m: 300, t: 1 }; } });
+      await shot('prog', "UI.view = null; UI.tab = 'prog'; show(); scrollTo(0, 260)");
+      await shot('task', "UI.view = 'topic'; UI.topic = 13; seedRnd(5); UI.task = genTask(13, null); UI.answered = { i: UI.task.opts.findIndex((x) => !x.ok), ok: false, st: 0, prevSt: 2 }; show()");
+      await shot('mix', "UI.view = null; UI.tab = 'mix'; show(); scrollTo(0, 0)");
+      await shot('me', "UI.view = null; openSheet('me')");
+      await shot('set', "openSheet('settings')");
+      await page.evaluate('closeSheet()');
+    }
+    ok(!bad.length, `7 языков, все экраны: всё помещается` + (bad.length ? ` — ${bad.length}: ` + bad.slice(0, 12).join('\n      ') : ''));
+    ok(!page.errs.length, 'без ошибок JS ' + page.errs.join('; '));
+    await page.context().close();
+    // заставка: подпись и знаки сцен на языке заданий; умножение (5) и деление (6)
+    await Promise.all(LANGS.map(async (id, i) => {
+      const c = await browser.newContext({ serviceWorkers: 'block', viewport: { width: w, height: h }, reducedMotion: 'reduce', setup: false });
+      await c.addInitScript((id) => { for (const [k, v] of [['setup', 'done'], ['langUi', id], ['langTask', id]]) localStorage.setItem('frc:' + k, JSON.stringify(v)); }, id);
+      const p = await c.newPage(); await p.goto(T.origin + '/?scene=' + (i % 2 ? 6 : 5)); await p.waitForFunction(() => document.querySelector('#spEx text'));
+      const r = await p.evaluate(() => { const b = (s) => document.querySelector(s).getBoundingClientRect(); const s = b('#spSub'), t = b('.sp-tap'), e = b('#spEx'); return { sub: s.left >= 0 && s.right <= innerWidth && s.bottom <= t.top + 1 && t.right <= innerWidth && e.right <= innerWidth + 1, text: document.getElementById('spEx').textContent, r: [L10N.rules[LANG.task].mul, L10N.rules[LANG.task].div] }; });
+      ok(r.sub, `заставка ${id}: подпись помещается`);
+      ok(r.text.includes(r.r[0]) && (r.r[0] === '×' || !/[×÷]/.test(r.text)), `заставка ${id}: знаки ${r.r.join(' ')} (${r.text})`);
+      await p.screenshot({ path: path.join(WORK, `v7-${w}-${id}-splash.png`) });
+      await c.close();
+    }));
+  });
+}
 
 // sw.js: копию на устройстве стёрли — докачивается сама (repair из pages-template)
 section('обновление: стёртая копия', async (T, browser, ok) => {
@@ -1135,7 +1429,14 @@ section('обновление: стёртая копия', async (T, browser, ok
   const browser = await chromium.launch();
   // к настоящему серверу проверки не обращаются: по умолчанию «нет связи»
   const newContext = browser.newContext.bind(browser);
-  browser.newContext = async (o) => { const c = await newContext(o); await c.route(SYNC_URL, (r) => r.abort()); return c; };
+  // и по умолчанию приложение — у нынешнего ученика: интерфейс русский, задания English (UK), первый запуск пройден.
+  // setup: false — ничего не подставлять: первый запуск, старые сохранения и обновления с прежних версий
+  browser.newContext = async ({ setup, ...o } = {}) => {
+    const c = await newContext(o);
+    await c.route(SYNC_URL, (r) => r.abort());
+    if (setup !== false) await c.addInitScript(() => { try { if (!localStorage.getItem('frc:setup')) for (const [k, v] of [['setup', 'done'], ['langUi', 'ru'], ['langTask', 'en-GB']]) localStorage.setItem('frc:' + k, JSON.stringify(v)); } catch (e) { /* нет хранилища */ } });
+    return c;
+  };
   const list = SECTIONS.filter((s) => !ONLY.length || ONLY.some((x) => s.name.includes(x)));
   if (!list.length) { console.log('Нет таких разделов. Есть: ' + SECTIONS.map((s) => s.name).join(', ')); process.exit(2); }
   // самые долгие — первыми
