@@ -34,6 +34,12 @@ ok(!bad.forms.length, 'формы слова по числу есть для л�
 ok(!bad.alien.length, 'кириллица только в русском, иероглифы только в китайском' + list(bad.alien));
 ok(!bad.marks.length, 'кавычки и апострофы типографские, во французском пробелы перед знаками неразрывные' + list(bad.marks));
 
+// среди вариантов бывает дробь, сокращённая не до конца (12/18 → 4/6): условие обязано требовать полного сокращения
+const FULL = { ru: /несократим/i, 'en-GB': /simplest form/i, 'en-US': /simplest form/i, de: /vollständig/i, fr: /irréductible/i, es: /irreducible/i, zh: /最简/ };
+const half = [];
+for (const id of IDS) for (const k of ['qSimplify', 'simplest']) if (!FULL[id] || !FULL[id].test(L.dict[id][k])) half.push(`${id} ${k}: ${L.dict[id][k]}`);
+ok(!half.length, 'в условии сказано про полное сокращение — на всех языках' + list(half));
+
 // каждый ключ из кода есть в словаре, каждая фраза где-то нужна
 const code = fs.readdirSync(SRC).filter((f) => !/^0[2-5]/.test(f)).map(read).join('\n');
 const used = [...code.matchAll(/\b(?:U|T|RU)\('(\w+)'/g)].map((m) => m[1]).filter((k) => !/^(ls|lv|t|d)$/.test(k));

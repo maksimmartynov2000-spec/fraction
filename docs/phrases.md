@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|---|---|
 | `qMixed` | Запишите в виде смешанного числа | Write as a mixed number | Write as a mixed number | Schreibe als gemischte Zahl | Écris sous la forme d’un nombre mixte | Escribe en forma de número mixto | 化成带分数 |
 | `qImproper` | Запишите в виде неправильной дроби | Write as an improper fraction | Write as an improper fraction | Schreibe als unechten Bruch | Écris sous la forme d’une seule fraction | Escribe en forma de fracción impropia | 化成假分数 |
-| `qSimplify` | Сократите дробь | Write in its simplest form | Write in simplest form | Kürze vollständig | Écris sous forme irréductible | Halla la fracción irreducible | 化成最简分数 |
+| `qSimplify` | Запишите в виде несократимой дроби | Write in its simplest form | Write in simplest form | Kürze vollständig | Écris sous forme irréductible | Halla la fracción irreducible | 化成最简分数 |
 | `qMissing` | Найдите пропущенное число | Find the missing number | Find the missing number | Bestimme die fehlende Zahl | Trouve le nombre manquant | Halla el número que falta | 填上适当的数 |
 | `qWork` | Вычислите | Work out | Evaluate | Berechne | Calcule | Calcula | 计算 |
 | `qOf` | Найдите | Work out | Find | Berechne | Calcule | Calcula | 计算 |
