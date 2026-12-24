@@ -24,6 +24,7 @@ fs.mkdirSync(WORK, { recursive: true });
 
 // Что лежит в репозитории, но самому приложению не нужно. Всё остальное должно быть в списке FILES в sw.js.
 const NOT_SITE = [/^sw\.js$/, /^tools\//, /^tests\//, /^src\//, /(^|\/)\./, /\.md$/i, /^LICENSE/i, /^CNAME$/];
+const V5 = 'b95e647'; // коммит с версией 5
 const V1 = '49eb3e7'; // коммит с версией 1 — у учеников на устройствах стоит она
 
 const PAGE = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
@@ -95,7 +96,7 @@ async function layoutOk(ok, page, label, w) {
       if (el.closest('.fr.s, sup, .bx, .k')) return false; // маленькие дроби-коэффициенты, степени, номера вариантов — часть записи
       return parseFloat(getComputedStyle(el).fontSize) < 12;
     }).map((el) => el.className || el.tagName);
-    const btns = [...document.querySelectorAll('button')].filter((b) => b.offsetParent && !b.closest('.sheet-out')).filter((b) => { const q = b.getBoundingClientRect(); return q.height < 40 || q.width < 40; }).map((b) => b.textContent.trim().slice(0, 20) || b.className);
+    const btns = [...document.querySelectorAll('button')].filter((b) => b.offsetParent && !b.closest('.sheet-out')).filter((b) => { const q = b.getBoundingClientRect(); return q.height < 39.9 || q.width < 39.9; /* пока окно выезжает, 40 измеряется как 39,99994 */ }).map((b) => b.textContent.trim().slice(0, 20) || b.className);
     // варианты ответа: содержимое помещается в кнопку (или кнопка прокручивается — тогда это ошибка вёрстки)
     const over = [...document.querySelectorAll('.opt')].filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent.trim());
     const inputs = [...document.querySelectorAll('input, textarea')].filter((x) => x.offsetParent && parseFloat(getComputedStyle(x).fontSize) < 16).length;
@@ -1012,6 +1013,86 @@ section('v5: заставка раз в день', async (T, browser, ok) => {
   t = await tapAt();
   ok(t >= 4990, `назавтра — снова полная (${Math.round(t)} мс)`);
   await ctx.close();
+});
+
+// ---------- версия 6: «Порядок действий» со скобками ----------
+section('v6: скобки', async (T, browser, ok) => {
+  await Promise.all([[320, 568], [360, 640], [393, 852], [667, 375], [852, 393], [744, 1133], [834, 1194], [1194, 834]].map(async ([w, h]) => {
+    const page = await enterApp(T, browser, { viewport: { width: w, height: h } });
+    const L = `${w}×${h}`;
+    // 300 заданий темы подряд: рисуем каждое и меряем самую широкую запись
+    const r = await page.evaluate(() => {
+      const out = { n: 0, br: 0, left: 0, over: [], wide: [], low: 0 };
+      for (let s = 1; s <= 300; s++) {
+        window.__app.seed(s * 7); document.querySelector('.trow[data-topic="15"]').click();
+        const box = document.querySelector('.mxwrap'), text = box.textContent;
+        out.n++;
+        if (text.includes('(')) {
+          out.br++; if (text[0] === '(') out.left++;
+          const b = box.querySelector('.brk'), f = box.querySelector('.fr');
+          if (!b || b.getBoundingClientRect().height < f.getBoundingClientRect().height * 0.85) out.low++;
+        }
+        if (box.scrollWidth > box.clientWidth) out.over.push(text);
+        if (document.querySelector('.opts').classList.contains('wide') || [...document.querySelectorAll('.opt')].some((o) => o.scrollWidth > o.clientWidth + 1)) out.wide.push(text);
+        document.getElementById('abBack').click();
+      }
+      return out;
+    });
+    ok(r.br >= 0.4 * r.n && r.br <= 0.6 * r.n, `${L}: примеров со скобками — около половины (${r.br} из ${r.n})`);
+    ok(r.left > 0 && r.left < r.br, `${L}: скобки и слева, и справа (${r.left} из ${r.br} слева)`);
+    ok(r.br > 0 && !r.low, `${L}: скобки ростом с дробь`);
+    ok(!r.over.length && !r.wide.length, `${L}: пример и варианты помещаются ${r.over.concat(r.wide).slice(0, 2).join(' | ')}`);
+    await page.evaluate(() => { let s = 1; do { window.__app.seed(s++); document.querySelector('.trow[data-topic="15"]').click(); if (document.querySelector('.mxwrap .brk') || s > 200) break; document.getElementById('abBack').click(); } while (true); });
+    await still(page); await layoutOk(ok, page, L + ' пример со скобками', w);
+    await page.click('.opt[data-opt="0"]'); await still(page);
+    ok((await rect(page, '#bNext')).bottom <= h, `${L}: после ответа «Дальше» на экране`);
+    await page.screenshot({ path: path.join(WORK, `v6-${w}.png`) });
+    ok(page.errs.length === 0, `${L}: без ошибок JS ${page.errs.join('; ')}`);
+    await page.context().close();
+  }));
+});
+
+// Версию 5 обновили посреди задания — то же задание и тот же микс на месте
+section('обновление с версии 5', async (T, browser, ok) => {
+  const oldPage = git('show', V5 + ':index.html'), oldSw = git('show', V5 + ':sw.js');
+  if (!oldPage || !oldSw) { ok(false, 'в истории нет коммита с версией 5 (' + V5 + '): нужна полная история, git fetch --unshallow'); return; }
+  const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: true });
+  T.files.set('/', oldPage); T.files.set('/sw.js', oldSw);
+  const page = await ctx.newPage(), errs = []; page.on('pageerror', (e) => errs.push(String(e)));
+  await page.goto(T.origin + '/'); await controlled(page); await noSplash(page);
+  ok(/"5"/.test((oldPage.match(RX_VER) || [''])[0]), 'начали с версии 5');
+  await page.fill('#inName', 'Аня'); await page.click('[data-act="start"]');
+  const text = () => page.evaluate(() => document.getElementById('app').innerHTML);
+  let n = 1;
+  const step = async (what) => {
+    const was = await text(), topics = await page.evaluate(() => JSON.stringify(window.__app.me().topics));
+    ok(await update(T, page, '/', ++n), `${what}: обновилось`);
+    ok(await text() === was, `${what}: задание то же`);
+    ok(await page.evaluate(() => JSON.stringify(window.__app.me().topics)) === topics, `${what}: прогресс тот же`);
+  };
+  await page.click('.trow[data-topic="15"]'); await still(page);
+  await step('«Порядок действий» без ответа');
+  const k = await page.evaluate(() => window.__app.ui.task.opts.findIndex((x) => x.ok));
+  await page.click(`.opt[data-opt="${k}"]`);
+  ok(await page.isVisible('.fb.ok') && await page.evaluate(() => window.__app.me().topics[15].ok === 1), 'на задание версии 5 можно ответить');
+  await page.click('#abBack');
+  // микс: снова версия 5 на том же устройстве — с начала
+  await ctx.close();
+  const two = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: true });
+  T.files.set('/', oldPage); T.files.set('/sw.js', oldSw);
+  const mix = await two.newPage(); mix.on('pageerror', (e) => errs.push(String(e)));
+  await mix.goto(T.origin + '/'); await controlled(mix); await noSplash(mix);
+  await mix.fill('#inName', 'Аня'); await mix.click('[data-act="start"]'); await mix.click('.tab[data-tab="mix"]');
+  for (const lv of [1, 2, 3]) await mix.click(`[data-ml="${lv}"]`);
+  await mix.click('[data-act="mixstart"]'); await still(mix);
+  await mix.click('.opt[data-opt="0"]'); await still(mix); await mix.waitForTimeout(360); await mix.click('#bNext'); await still(mix);
+  const was = await mix.evaluate(() => document.getElementById('app').innerHTML);
+  ok(await update(T, mix, '/', 3), 'микс: обновилось');
+  ok(await mix.evaluate(() => document.getElementById('app').innerHTML) === was, 'микс: то же задание, счёт тот же');
+  await mix.reload(); await noSplash(mix); await mix.click('[data-act="mixgo"]');
+  ok(/^Задание 2 из 20/.test(await mix.textContent('.tmeta')), 'микс после перезапуска продолжается со 2-го задания');
+  ok(errs.length === 0, 'без ошибок JS ' + errs.join('; '));
+  await two.close();
 });
 
 // sw.js: копию на устройстве стёрли — докачивается сама (repair из pages-template)
