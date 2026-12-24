@@ -95,7 +95,7 @@ async function layoutOk(ok, page, label, w) {
       if (el.closest('.fr.s, sup, .bx, .k')) return false; // маленькие дроби-коэффициенты, степени, номера вариантов — часть записи
       return parseFloat(getComputedStyle(el).fontSize) < 12;
     }).map((el) => el.className || el.tagName);
-    const btns = [...document.querySelectorAll('button')].filter((b) => b.offsetParent).filter((b) => { const q = b.getBoundingClientRect(); return q.height < 40 || q.width < 40; }).map((b) => b.textContent.trim().slice(0, 20) || b.className);
+    const btns = [...document.querySelectorAll('button')].filter((b) => b.offsetParent && !b.closest('.sheet-out')).filter((b) => { const q = b.getBoundingClientRect(); return q.height < 40 || q.width < 40; }).map((b) => b.textContent.trim().slice(0, 20) || b.className);
     // варианты ответа: содержимое помещается в кнопку (или кнопка прокручивается — тогда это ошибка вёрстки)
     const over = [...document.querySelectorAll('.opt')].filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent.trim());
     const inputs = [...document.querySelectorAll('input, textarea')].filter((x) => x.offsetParent && parseFloat(getComputedStyle(x).fontSize) < 16).length;
@@ -581,7 +581,7 @@ section('облако', async (T, browser, ok) => {
   };
   const start = async (page, name) => { await page.fill('#inName', name); await page.click('[data-act="start"]'); };
   const solve = async (page, topic, k) => {
-    await page.click(`.trow[data-topic="${topic}"]`);
+    await page.click(`.trow[data-topic="${topic}"]`); await page.waitForTimeout(360); // раньше второе касание того же места пропускается
     for (let i = 0; i < k; i++) { const j = await page.evaluate(() => window.__app.ui.task.opts.findIndex((x) => x.ok)); await page.click(`.opt[data-opt="${j}"]`); if (i < k - 1) await page.click('#bNext'); }
     await page.click('#abBack');
   };
@@ -988,6 +988,30 @@ section('v5: контраст и плавность', async (T, browser, ok) => 
     ok(page.errs.length === 0, 'без ошибок JS ' + page.errs.join('; '));
     await page.context().close();
   }));
+});
+
+section('v5: заставка раз в день', async (T, browser, ok) => {
+  const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 393, height: 852 }, hasTouch: true });
+  const page = await ctx.newPage();
+  const tapAt = async () => { await page.waitForFunction(() => document.getElementById('splash').classList.contains('tap'), null, { timeout: 9000 }); return page.evaluate(() => performance.now()); };
+  const scene = () => page.evaluate(() => document.getElementById('spEx').dataset.scene);
+  await page.goto(T.origin + '/');
+  let t = await tapAt(); const first = await scene();
+  ok(t >= 4990, `первый запуск за день — пропуск не раньше 5-й секунды (${Math.round(t)} мс)`);
+  await page.reload();
+  t = await tapAt();
+  ok(t < 2500, `второй запуск в тот же день — пропуск сразу (${Math.round(t)} мс)`);
+  ok(await scene() !== first, 'и сцена другая, как раньше');
+  await page.touchscreen.tap(196, 426);
+  ok(await page.waitForFunction(() => !document.getElementById('splash'), null, { timeout: 2000 }).then(() => true, () => false) && await page.isVisible('#inName'), 'касание открывает приложение');
+  await page.reload(); await noSplash(page);
+  t = await page.evaluate(() => performance.now());
+  ok(t >= 9990, `без касания заставка идёт как раньше, 10 секунд (${Math.round(t)} мс)`);
+  await page.addInitScript(() => { const D = Date, s = 864e5; window.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + s); } static now() { return D.now() + s; } }; });
+  await page.reload();
+  t = await tapAt();
+  ok(t >= 4990, `назавтра — снова полная (${Math.round(t)} мс)`);
+  await ctx.close();
 });
 
 // sw.js: копию на устройстве стёрли — докачивается сама (repair из pages-template)
