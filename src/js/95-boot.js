@@ -10,7 +10,7 @@ function applyTheme(t) {
 const SPLASH_MS = 10000;
 // Сцены расписаны в секундах для 6-секундной заставки; при 10 секундах всё идёт медленнее в том же порядке (TS = 10/6).
 const SPLASH_TS = SPLASH_MS / 6000;
-const SPLASH_TAP_MS = 5000; // с какого момента заставку можно пропустить касанием
+const SPLASH_TAP_MS = 5000; // с какого момента заставку можно пропустить касанием — при первом запуске за день; потом — сразу
 
 // Сцены заставки: при каждом запуске — одна из шести, случайная, но не та же, что в прошлый раз (номер — в frc:splash).
 // Сцена — короткое решение, как в тетради (три-четыре строки, «=» в одну колонку), и стрелки, которые «рисует рука».
@@ -184,8 +184,11 @@ function splashHide() {
     splashWaiters.splice(0).forEach((fn) => fn());
   };
   Promise.all([loaded, fonts, icon, minTime]).then(finish, finish);
-  // пропуск: после загрузки и не раньше 5-й секунды внизу появляется «Коснитесь, чтобы начать», касание сразу открывает приложение
-  const tapTime = new Promise((r) => setTimeout(r, Math.max(0, SPLASH_TAP_MS - performance.now())));
+  // пропуск: после загрузки и (первый запуск за день) не раньше 5-й секунды внизу появляется «Коснитесь, чтобы начать», касание сразу открывает приложение
+  // решение владельца (24.12.2026): полная — раз в день по часам устройства, при остальных запусках пропуск доступен сразу
+  const again = store.get('splashDay', '') === dayKey();
+  store.set('splashDay', dayKey());
+  const tapTime = new Promise((r) => setTimeout(r, again ? 0 : Math.max(0, SPLASH_TAP_MS - performance.now())));
   Promise.all([loaded, fonts, icon, tapTime]).then(() => {
     if (splashGone || !el) return;
     el.classList.add('tap');
@@ -212,6 +215,9 @@ function boot() {
   const p = me();
   if (p && p.run) UI.tab = 'mix';
   show();
+  document.addEventListener('visibilitychange', dayTurn);
+  window.addEventListener('pageshow', dayTurn);
+  setInterval(dayTurn, 30000); // полночь, пока приложение на экране
   cloudStart(); // раньше updStart: при сворачивании сначала отправить прогресс, потом обновляться
   updStart();
   if (saveFail) afterSplash(() => toast('Не получается сохранять прогресс: возможно, включён частный режим браузера', 6000));
