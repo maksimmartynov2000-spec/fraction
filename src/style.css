@@ -85,6 +85,7 @@ sup{font-size:.62em;line-height:0;vertical-align:.75em;margin-left:.03em}
 .fr>span{display:block;padding:.02em .2em}
 .fr>span:first-child{border-bottom:max(1.5px,.06em) solid currentColor}
 .mn{white-space:nowrap}
+.brk{display:inline-block;transform:translateY(.02em) scaleY(2);line-height:1.2;margin:0 .04em} /* скобка — ростом с дробь, как в учебнике */
 .mn>.fr{margin-left:.14em}
 .bx{display:inline-block;min-width:1.35em;height:1.35em;line-height:1.3em;border:2px dashed var(--accent-ink);border-radius:6px;font-size:.72em;font-style:normal;font-weight:700;color:var(--accent-ink);text-align:center;vertical-align:.08em;padding:0 .15em;margin:0 .06em}
 .sep{font-style:normal;font-size:.72em;color:var(--muted);margin:0 .6em;font-family:var(--f-body)}

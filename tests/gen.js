@@ -104,7 +104,7 @@ function slips(text) {
   const ts = tokens(text), out = [];
   const put = (why, f) => { try { const v = f(); if (v && v[0] > 0) out.push({ why, v: v.join('/') }); } catch (e) { /* такой ошибки здесь не сделать */ } };
   const DO = { '+': add, '−': sub, '×': mul, '÷': div };
-  const nums = ts.filter((t) => t.num).map(valOf), ops = ts.filter((t) => t.op && !'()'.includes(t.op)).map((t) => t.op), par = ts[0].op === '(';
+  const nums = ts.filter((t) => t.num).map(valOf), ops = ts.filter((t) => t.op && !'()'.includes(t.op)).map((t) => t.op), par = ts[0].op === '(', right = !par && ts.some((t) => t.op === '(');
   const [p, q, r] = nums;
   const [a, b, o1, o2] = par ? [p, q, ops[0], ops[1]] : [q, r, ops[1], ops[0]]; // o1 — первое по порядку действие, o2 — второе
   const end = (v) => (par ? DO[o2](v, r) : DO[o2](p, v));
@@ -122,15 +122,19 @@ function slips(text) {
     }
     return res;
   };
-  put('не тот порядок действий', () => (par ? DO[ops[0]](p, DO[ops[1]](q, r)) : DO[ops[1]](DO[ops[0]](p, q), r)));
+  const only = (o2 === '×' ? 'умножили' : 'разделили') + (o2 === '÷' && right ? ' только на первое число в скобках' : ' только первое число в скобках');
+  if (par || right) put('не заметили скобок' + (right ? ' = ' + only : ''), () => calc(text.replace(/[()]/g, '')));
+  else put('не тот порядок действий', () => DO[ops[1]](DO[ops[0]](p, q), r));
+  if (par) put(only, () => DO[o1](DO[o2](p, r), q));
   for (const [why, v] of one(o1, a, b)) put(why, () => end(v));
   const mid = DO[o1](a, b);
   for (const [why, v] of par ? one(o2, mid, r) : one(o2, p, mid)) put(why, () => v);
-  if (par) put((o2 === '×' ? 'умножили' : 'разделили') + ' только первое число в скобках', () => DO[o1](DO[o2](p, r), q));
+  if (right && o2 === '×') put('умножили только второе число в скобках', () => DO[o1](q, mul(p, r)));
+  if (right && o2 === '÷') put('разделили на каждое число в скобках отдельно', () => DO[o1](div(p, q), div(p, r)));
   put('остановились после первого действия', () => mid);
   return out;
 }
-const order = { n: 0, by: [0, 0, 0, 0, 0, 0], shown: [], pos: [0, 0, 0, 0, 0, 0] };
+const order = { n: 0, left: 0, right: 0, by: [0, 0, 0, 0, 0, 0], shown: [], pos: [0, 0, 0, 0, 0, 0] };
 function verifyOrder(task, texts, right, show) {
   const vals = texts.map((t) => { const w = optW(t); return fr(w.w * w.d + w.n, w.d).join('/'); });
   const all = slips(G.plain(task.x)), R = right.join('/');
@@ -138,12 +142,19 @@ function verifyOrder(task, texts, right, show) {
   if (new Set(vals).size !== 6) return bad('тема 15: варианты равны: ' + show());
   // её нет, только если её ответ — громоздкая дробь (знаменатель больше 60) или он случайно верный
   if (all[0].why === 'не тот порядок действий' && +all[0].v.split('/')[1] <= 60 && !vals.includes(all[0].v)) return bad('тема 15: нет ошибки в порядке действий: ' + show());
+  const xt = G.plain(task.x), br = xt.includes('(');
+  if (br) {
+    order[xt[0] === '(' ? 'left' : 'right']++;
+    if (same(calc(xt.replace(/[()]/g, '')), right)) return bad('тема 15: скобки ничего не меняют: ' + show());
+    const need = all.filter((x) => /не заметили скобок|только первое/.test(x.why));
+    if (need.length !== (xt[0] === '(' ? 2 : 1) || need.some((x) => !vals.includes(x.v))) return bad('тема 15: нет ошибки «без скобок» или «только первое число»: ' + show());
+  }
   // соседние числа — только если подходящих ошибок меньше пяти (знаменатель до 60 — без громоздких чисел)
   const fit = new Set(all.map((x) => x.v).filter((v) => v !== R && +v.split('/')[1] <= 60));
   const typical = vals.filter((v) => fit.has(v)).length;
   if (typical !== Math.min(5, fit.size)) return bad(`тема 15: типичных ошибок ${typical}, а можно ${Math.min(5, fit.size)}: ` + show());
   order.n++; order.by[typical]++; order.pos[task.opts.findIndex((x) => x.ok)]++;
-  if (order.shown.length < 40) order.shown.push(G.plain(task.x) + '\n' + texts.map((t, k) => '     ' + t + ' — ' + (vals[k] === R ? 'ВЕРНО' : (all.find((x) => x.v === vals[k]) || { why: 'соседнее число' }).why)).join('\n'));
+  if (order.shown.length < 60) order.shown.push(G.plain(task.x) + '\n' + texts.map((t, k) => '     ' + t + ' — ' + (vals[k] === R ? 'ВЕРНО' : (all.find((x) => x.v === vals[k]) || { why: 'соседнее число' }).why)).join('\n'));
 }
 
 function verify(task, label, id) {
@@ -233,7 +244,7 @@ for (const t of G.TOPICS) {
   if (keys.size < 100) bad(`тема ${t.id}: мало разных заданий (${keys.size} из 200)`);
 }
 // сам разборщик
-const selfTest = [['1/2 + 1/3 × 3/4', [3, 4]], ['(2/3 − 1/2) × 6/5', [1, 5]], ['2 1/2 × 1 1/3', [10, 3]], ['3/4 ÷ 2/5', [15, 8]], ['4 1/6 − 1 2/3', [5, 2]], ['3/5 of 40', [24, 1]], ['5 − 2 1/3', [8, 3]]];
+const selfTest = [['1/2 + 1/3 × 3/4', [3, 4]], ['(2/3 − 1/2) × 6/5', [1, 5]], ['2 1/2 × 1 1/3', [10, 3]], ['3/4 ÷ 2/5', [15, 8]], ['4 1/6 − 1 2/3', [5, 2]], ['3/5 of 40', [24, 1]], ['6/5 × (2/3 − 1/2)', [1, 5]], ['3/4 ÷ (1/2 + 1/4)', [1, 1]], ['5 − 2 1/3', [8, 3]]];
 for (const [e, v] of selfTest) if (!same(calc(e), v)) bad(`разборщик: ${e} = ${calc(e).join('/')}, а не ${v.join('/')}`);
 if (missing('3/4 = ?/20').ans !== 15 || missing('15/20 = 3/?').ans !== 4 || missing('2/3 = 10/?').ans !== 15) bad('разборщик: пропущенное число');
 // запись на экране: дробь «столбиком» читается как «n/d», смешанное — «w n/d»
@@ -245,6 +256,10 @@ for (const t of G.TOPICS) if (!G.LV_IDS.includes(t.lv)) bad(`тема ${t.id}: �
 if (process.argv.includes('--show')) console.log(examples.concat(order.shown).join('\n'));
 if (order.n) {
   console.log(`  порядок действий: из пяти неверных вариантов типичные ошибки — ${order.by.map((x, k) => (x ? `${k}: ${(100 * x / order.n).toFixed(1)}%` : '')).filter(Boolean).join(', ')}`);
+  const br = (order.left + order.right) / order.n, side = order.left / (order.left + order.right || 1);
+  console.log(`  порядок действий: со скобками ${(100 * br).toFixed(1)}%, из них скобки слева ${(100 * side).toFixed(1)}%`);
+  if (N >= 1000 && (br < 0.4 || br > 0.6)) bad(`тема 15: примеров со скобками ${(100 * br).toFixed(1)}%, а нужно 40–60%`);
+  if (N >= 1000 && (side < 0.35 || side > 0.65)) bad(`тема 15: скобки слева — ${(100 * side).toFixed(1)}%`);
   if (N >= 1000 && Math.max(...order.pos) > 1.25 * Math.min(...order.pos)) bad('тема 15: место верного ответа не случайное: ' + order.pos.join(', '));
 }
 console.log(fails ? `\nНе прошло: ${fails} (проверено ${total})` : `\nВсё прошло: проверено ${total} заданий`);

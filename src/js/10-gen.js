@@ -407,7 +407,7 @@ function genOfAmount() {
   fail('не подобралось');
 }
 
-// ---------- 15. Порядок действий: 1/2 + 1/3 × 3/4, (2/3 − 1/2) × 6/5 ----------
+// ---------- 15. Порядок действий: 1/2 + 1/3 × 3/4, (2/3 − 1/2) × 6/5, 3/4 ÷ (1/2 + 1/4) ----------
 // Решение владельца (24.12.2026): неверные варианты — результаты типичных ошибок, а не соседние числа (соседние — только если ошибок не хватило).
 // Ошибки в одном действии: [обычные, послабее]
 function opSlips(op, a, b) {
@@ -423,36 +423,41 @@ function opSlips(op, a, b) {
     n > 0 ? Q(n, L) : null], // общий знаменатель нашли, числители не домножили
   [op2(flip(op), a, b)]]; // перепутали + и −
 }
-// Ошибки в примере на два действия: сначала — порядок действий, потом — ошибка в одном из действий, в конце — те, что послабее
-function orderSlips(node, wrong) {
-  const inner = node.a.k === 'par' ? node.a.a : node.b, left = node.a.k === 'par';
+// Ошибки в примере на два действия: сначала — must (порядок действий, скобки), потом — ошибка в одном из действий, в конце — те, что послабее
+function orderSlips(node, must) {
+  const left = node.a.k === 'par', inner = left ? node.a.a : node.b.k === 'par' ? node.b.a : node.b;
   const x = ev(left ? node.b : node.a), a = ev(inner.a), b = ev(inner.b), mid = ev(inner);
   const last = (v) => (v && v.n > 0 ? op2(node.op, left ? v : x, left ? x : v) : null);
   const one = opSlips(inner.op, a, b), two = opSlips(node.op, left ? mid : x, left ? x : mid);
   const usual = one[0].map(last).concat(two[0]);
-  if (left) usual.push(op2(inner.op, op2(node.op, a, x), b)); // умножили (разделили) только первое число в скобках
-  return [wrong].concat(shuffle(usual), shuffle(one[1].map(last).concat(two[1], mid))).filter((v) => v && v.n > 0); // mid — остановились после первого действия
+  if (node.b.k === 'par') usual.push(node.op === '*' ? op2(inner.op, a, qMul(x, b)) : op2(inner.op, qDiv(x, a), qDiv(x, b))); // умножили только второе число; разделили на каждое число отдельно
+  return must.concat(shuffle(usual), shuffle(one[1].map(last).concat(two[1], mid))).filter((v) => v && v.n > 0); // mid — остановились после первого действия
 }
+// Со скобками — половина примеров, скобки — и слева, и справа (решение владельца, 24.12.2026; до версии 6 они не появлялись вовсе).
 function genOrder() {
-  for (let t = 0; t < 400; t++) {
-    const f = () => DQ(prop(ri(2, 9)));
-    const form = pick(['a+bc', 'a-bc', 'ab+c', 'ab-c', 'a+b/c', '(a+b)c', '(a-b)c', '(a+b)/c']);
+  const f = () => DQ(prop(ri(2, 9)));
+  const par = chance(0.5) ? pick(['(a+b)c', '(a-b)c', '(a+b)/c', 'c(a+b)', 'c(a-b)', 'c/(a+b)']) : '';
+  for (let t = 0; t < 2000; t++) {
     let node;
-    switch (form) {
+    switch (par || pick(['a+bc', 'a-bc', 'a+b/c'])) {
       case 'a+bc': node = B('+', f(), B('*', f(), f())); break;
       case 'a-bc': node = B('-', f(), B('*', f(), f())); break;
-      case 'ab+c': node = B('+', B('*', f(), f()), f()); break;
-      case 'ab-c': node = B('-', B('*', f(), f()), f()); break;
       case 'a+b/c': node = B('+', f(), B('/', f(), f())); break;
       case '(a+b)c': node = B('*', Par(B('+', f(), f())), f()); break;
       case '(a-b)c': node = B('*', Par(B('-', f(), f())), f()); break;
-      default: node = B('/', Par(B('+', f(), f())), f());
+      case '(a+b)/c': node = B('/', Par(B('+', f(), f())), f()); break;
+      case 'c(a+b)': node = B('*', f(), Par(B('+', f(), f()))); break;
+      case 'c(a-b)': node = B('*', f(), Par(B('-', f(), f()))); break;
+      default: node = B('/', f(), Par(B('+', f(), f())));
     }
     const v = ev(node);
     if (!ansOk(v) || v.d > 40 || v.n / v.d > 10) continue;
-    const wrong = /\(/.test(form) ? ev(noPar(node)) : ev(node, 'lr');
-    if (qEq(wrong, v) || wrong.n <= 0) continue;
-    return workOut(node, orderSlips(node, wrong), true);
+    const must = [par ? evNoPar(node) : ev(node, 'lr')]; // не заметили скобок; считали слева направо
+    // умножили (разделили) только первое число в скобках; если скобки справа, это то же самое, что не заметить их
+    if (par && node.a.k === 'par') { const s = node.a.a; must.push(op2(s.op, op2(node.op, ev(s.a), ev(node.b)), ev(s.b))); }
+    if (must.some((w) => qEq(w, v) || w.n <= 0)) continue; // скобки или порядок ничего не меняют
+    if (par && (must.some((w) => w.d > MAXAD) || (must[1] && qEq(must[0], must[1])))) continue; // эти ошибки среди вариантов есть всегда
+    return workOut(node, orderSlips(node, must), true);
   }
   fail('не подобралось');
 }
